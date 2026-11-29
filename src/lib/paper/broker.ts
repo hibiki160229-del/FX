@@ -3,6 +3,12 @@ import type { PaperState, Position, TradeLogEntry, TradeSide } from "@/lib/types
 export const INITIAL_BALANCE = 1_000_000; // JPY virtual
 export const LOT_JPY_NOTIONAL = 100_000; // 1 lot ≈ ¥100k notional for paper PnL
 
+export type OpenMarketOpts = {
+  takeProfit?: number;
+  stopLoss?: number;
+  note?: string;
+};
+
 export function createInitialPaperState(): PaperState {
   return {
     balance: INITIAL_BALANCE,
@@ -25,11 +31,30 @@ export function unrealizedPnl(positions: Position[], mark: number): number {
   }, 0);
 }
 
+/** Realized PnL from closed trades in history. */
+export function realizedPnl(history: TradeLogEntry[]): number {
+  return history.reduce((sum, t) => sum + (Number.isFinite(t.pnl) ? t.pnl : 0), 0);
+}
+
+/** Closed-trade win rate (excludes opens with pnl === 0). */
+export function closedWinRate(history: TradeLogEntry[]): {
+  wins: number;
+  losses: number;
+  rate: number | null;
+} {
+  const closed = history.filter((t) => t.pnl !== 0);
+  if (closed.length === 0) return { wins: 0, losses: 0, rate: null };
+  const wins = closed.filter((t) => t.pnl > 0).length;
+  const losses = closed.length - wins;
+  return { wins, losses, rate: wins / closed.length };
+}
+
 export function openMarket(
   state: PaperState,
   side: TradeSide,
   lots: number,
   price: number,
+  opts?: OpenMarketOpts,
 ): PaperState {
   if (lots <= 0 || !Number.isFinite(price) || price <= 0) return state;
 
@@ -43,8 +68,19 @@ export function openMarket(
     lots,
     entryPrice: price,
     openedAt: Date.now(),
+    takeProfit:
+      opts?.takeProfit != null && Number.isFinite(opts.takeProfit)
+        ? opts.takeProfit
+        : undefined,
+    stopLoss:
+      opts?.stopLoss != null && Number.isFinite(opts.stopLoss)
+        ? opts.stopLoss
+        : undefined,
+    note: opts?.note,
   };
 
+  const defaultNote =
+    side === "buy" ? "成行買い（仮想）" : "成行売り（仮想）";
   const entry: TradeLogEntry = {
     id: uid("tr"),
     side,
@@ -52,7 +88,7 @@ export function openMarket(
     price,
     pnl: 0,
     at: Date.now(),
-    note: side === "buy" ? "成行買い（仮想）" : "成行売り（仮想）",
+    note: opts?.note?.trim() ? opts.note.trim() : defaultNote,
   };
 
   return {
@@ -68,6 +104,7 @@ export function closePosition(
   state: PaperState,
   positionId: string,
   mark: number,
+  note = "決済（仮想）",
 ): PaperState {
   const pos = state.positions.find((p) => p.id === positionId);
   if (!pos || !Number.isFinite(mark)) return state;
@@ -83,7 +120,7 @@ export function closePosition(
     price: mark,
     pnl,
     at: Date.now(),
-    note: "決済（仮想）",
+    note,
   };
 
   return {
@@ -92,6 +129,53 @@ export function closePosition(
     history: [entry, ...state.history].slice(0, 100),
     updatedAt: Date.now(),
   };
+}
+
+/**
+ * Auto-close positions that have crossed stored TP or SL at mark.
+ * TP is checked before SL when both would fire on the same tick.
+ */
+export function applyTakeProfitStopLoss(
+  state: PaperState,
+  mark: number,
+): { state: PaperState; closed: { id: string; reason: "tp" | "sl"; pnl: number }[] } {
+  if (!Number.isFinite(mark) || state.positions.length === 0) {
+    return { state, closed: [] };
+  }
+
+  let next = state;
+  const closed: { id: string; reason: "tp" | "sl"; pnl: number }[] = [];
+
+  for (const pos of state.positions) {
+    const stillOpen = next.positions.some((p) => p.id === pos.id);
+    if (!stillOpen) continue;
+
+    const hitTp =
+      pos.takeProfit != null &&
+      (pos.side === "buy"
+        ? mark >= pos.takeProfit
+        : mark <= pos.takeProfit);
+    const hitSl =
+      !hitTp &&
+      pos.stopLoss != null &&
+      (pos.side === "buy"
+        ? mark <= pos.stopLoss
+        : mark >= pos.stopLoss);
+
+    if (!hitTp && !hitSl) continue;
+
+    const reason = hitTp ? "tp" : "sl";
+    const note = hitTp ? "利確（自動・仮想）" : "損切（自動・仮想）";
+    const before = next.balance;
+    next = closePosition(next, pos.id, mark, note);
+    closed.push({
+      id: pos.id,
+      reason,
+      pnl: next.balance - before,
+    });
+  }
+
+  return { state: next, closed };
 }
 
 export function equity(state: PaperState, mark: number): number {

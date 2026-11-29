@@ -368,15 +368,16 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
       <div className="auto__intro">
         <p>
           サーバーが約 {intervalMin}{" "}
-          分ごとに USD/JPY の時間足履歴でバックテスト→スコアリング→通過ルール自動採用を回します（チャートの1分足ポーリングとは別周期）。手動クリックは不要です。
+          分ごとに USD/JPY の時間足履歴でバックテスト→スコアリング→通過ルール自動採用を回します（チャートの1分足ポーリングとは別周期）。常時稼働のため、ワンショットの「自動分析」ボタンはありません。
         </p>
         <button
           type="button"
-          className="btn btn--ghost"
+          className="btn btn--ghost btn--sm auto__manual"
           onClick={runManual}
           disabled={isBusy}
+          title="デバッグ用。通常は不要です"
         >
-          {isBusy ? "分析中…" : "今すぐ再分析"}
+          {isBusy ? "分析中…" : "手動で再評価"}
         </button>
       </div>
 

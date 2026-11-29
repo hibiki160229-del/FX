@@ -6,11 +6,15 @@ import { EntryAlerts } from "@/components/EntryAlerts";
 import { IndicatorToggles } from "@/components/IndicatorToggles";
 import { PaperTrading } from "@/components/PaperTrading";
 import { SignalHints } from "@/components/SignalHints";
-import { buildEntryAlerts } from "@/lib/alerts";
+import { buildEntryAlerts, type EntryAlert } from "@/lib/alerts";
 import { loadSignalRuleSet } from "@/lib/analysis";
 import type { OhlcvPayload } from "@/lib/data/fetch-ohlcv";
 import type { LiveQuote, ProviderStatus } from "@/lib/providers/types";
-import { loadPaperState } from "@/lib/paper/storage";
+import {
+  applyTakeProfitStopLoss,
+  openMarket,
+} from "@/lib/paper/broker";
+import { loadPaperState, savePaperState } from "@/lib/paper/storage";
 import {
   applyLiveMark,
   DESK_CHART_MAX_BARS,
@@ -41,6 +45,8 @@ const DEFAULT_INDICATORS: IndicatorState = {
   bb: true,
 };
 
+const DEFAULT_SIGNAL_LOTS = 1;
+
 type Props = {
   initial: OhlcvPayload;
 };
@@ -70,6 +76,14 @@ function ohlcvSourceLabel(source: OhlcvPayload["source"]) {
   return "サンプルデータ";
 }
 
+function yen(n: number) {
+  return new Intl.NumberFormat("ja-JP", {
+    style: "currency",
+    currency: "JPY",
+    maximumFractionDigits: 0,
+  }).format(n);
+}
+
 export function TradingDesk({ initial }: Props) {
   const [payload, setPayload] = useState(initial);
   const [liveQuote, setLiveQuote] = useState<LiveQuote | null>(null);
@@ -82,7 +96,9 @@ export function TradingDesk({ initial }: Props) {
   const [loading, setLoading] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [pollError, setPollError] = useState<string | null>(null);
+  const [deskFlash, setDeskFlash] = useState<string | null>(null);
   const inFlight = useRef(false);
+  const autoCloseKey = useRef("");
 
   useEffect(() => {
     setPaper(loadPaperState());
@@ -121,6 +137,57 @@ export function TradingDesk({ initial }: Props) {
   const isLive = quoteLive || ohlcvLive;
   const updatedAt = liveQuote?.time ?? payload.asOf;
   const intervalJa = intervalLabelJa(payload.interval);
+
+  const commitPaper = useCallback((next: PaperState, message?: string) => {
+    savePaperState(next);
+    setPaper(next);
+    if (message) {
+      setDeskFlash(message);
+      window.setTimeout(() => setDeskFlash(null), 2800);
+    }
+  }, []);
+
+  // Auto TP/SL close against live mark.
+  useEffect(() => {
+    if (!paper || !Number.isFinite(mark) || paper.positions.length === 0) return;
+    const { state: next, closed } = applyTakeProfitStopLoss(paper, mark);
+    if (closed.length === 0) return;
+    const key = closed.map((c) => `${c.id}:${c.reason}`).join("|");
+    if (key === autoCloseKey.current) return;
+    autoCloseKey.current = key;
+    const msg = closed
+      .map((c) =>
+        c.reason === "tp"
+          ? `利確自動決済 ${yen(c.pnl)}`
+          : `損切自動決済 ${yen(c.pnl)}`,
+      )
+      .join(" · ");
+    commitPaper(next, msg);
+  }, [paper, mark, commitPaper]);
+
+  const tradeFromAlert = useCallback(
+    (alert: EntryAlert) => {
+      if (!paper || !Number.isFinite(mark) || mark <= 0) return;
+      const side = alert.side === "long" ? "buy" : "sell";
+      const next = openMarket(paper, side, DEFAULT_SIGNAL_LOTS, mark, {
+        takeProfit: alert.takeProfit,
+        stopLoss: alert.stopLoss,
+        note: `シグナル・${alert.title}`,
+      });
+      if (next === paper) {
+        setDeskFlash("注文を受け付けられませんでした（レートまたはロットを確認）");
+        window.setTimeout(() => setDeskFlash(null), 2200);
+        return;
+      }
+      commitPaper(
+        next,
+        `${alert.labelJa}ペーパー発注 ${DEFAULT_SIGNAL_LOTS} lot @ ${mark.toFixed(3)}（TP ${alert.takeProfit.toFixed(3)} / SL ${alert.stopLoss.toFixed(3)}）`,
+      );
+      const el = document.getElementById("paper-trading");
+      el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    },
+    [paper, mark, commitPaper],
+  );
 
   const refresh = useCallback(async (opts?: { silent?: boolean }) => {
     if (inFlight.current) return;
@@ -255,7 +322,6 @@ export function TradingDesk({ initial }: Props) {
         });
         es.onerror = () => {
           sseErrors += 1;
-          // EventSource auto-retries; after repeated failures switch to poll
           if (sseErrors >= 3) startPoll();
         };
       } catch {
@@ -293,7 +359,12 @@ export function TradingDesk({ initial }: Props) {
 
   const feedNote =
     providerStatus?.detailJa ??
-    "Yahoo Finance 準リアルタイム優先（APIキー不要）。OANDA は任意。";
+    "Yahoo Finance 準リアルタイム優先（APIキー不要）。Twelve Data はキーがあるとき足履歴を延長。";
+
+  const activeRules = ruleSet.rules
+    .filter((r) => r.enabled)
+    .map((r) => r.labelJa)
+    .join(" · ");
 
   return (
     <div className="desk">
@@ -312,7 +383,7 @@ export function TradingDesk({ initial }: Props) {
             最終更新 {formatUpdatedAt(updatedAt)}
           </span>
           <span
-            className={`desk__source ${payload.source === "sample" ? "is-sample" : ""}`}
+            className={`desk__source ${payload.source === "sample" ? "is-sample" : ""} desk__source--${payload.source}`}
           >
             {ohlcvSourceLabel(payload.source)}
             · {intervalJa}
@@ -357,53 +428,63 @@ export function TradingDesk({ initial }: Props) {
         </p>
       )}
 
+      {deskFlash && (
+        <p className="desk__flash" role="status">
+          {deskFlash}
+        </p>
+      )}
+
       <p className="desk__freshness-note">
-        {feedNote} ティック／高頻度価格はシグナルとエントリー（買い・売り・利確・損切）に即反映します。チャート足は約{" "}
+        {feedNote} 価格はシグナルとエントリーに即反映。チャート足は約{" "}
         {Math.round(DESK_POLL_MS / 1000)} 秒ごとに再取得（{intervalJa}）。
+        稼働ルール: {activeRules || "なし"}。
       </p>
 
-      <EntryAlerts alerts={entryAlerts} />
+      <EntryAlerts alerts={entryAlerts} onTrade={tradeFromAlert} />
 
       <IndicatorToggles value={indicators} onChange={setIndicators} />
 
-      <div className="desk__chart-wrap">
+      <div className="desk__chart-wrap desk__chart-wrap--hero">
         <CandlestickChart bars={chartBars} indicators={indicators} />
       </div>
 
-      <section id="auto-analysis" className="desk__panel desk__panel--wide">
-        <h2>常時自動分析</h2>
-        <p className="desk__panel-lead">
-          バックグラウンドで履歴データを定期評価し、通過したルールを自動でシグナルに載せます。エントリーアラートはライブ価格更新のたびに同じルール層から再計算されます。
-        </p>
-        <AutoAnalysis ruleSet={ruleSet} onRuleSetChange={setRuleSet} />
-      </section>
-
       <div className="desk__panels">
-        <section className="desk__panel">
-          <h2>シグナルヒント</h2>
-          <p className="desk__panel-lead">
-            自動分析で採用したルールに基づく短文説明。仮想取引の参考にしてください（自動発注はしません）。
-          </p>
-          <SignalHints hints={hints} />
-        </section>
-
         <section className="desk__panel">
           <h2>ペーパー取引</h2>
           <p className="desk__panel-lead">
-            仮想資金での成行売買。建玉には ATR／% ベースの参考利確・損切を表示します。
+            仮想資金での成行売買。シグナルから発注すると利確・損切を建玉に保持し、到達で自動決済します。
           </p>
           {paper ? (
             <PaperTrading
               state={paper}
               mark={mark}
               bars={liveBars}
-              onChange={setPaper}
+              onChange={(next) => {
+                savePaperState(next);
+                setPaper(next);
+              }}
             />
           ) : (
             <p className="paper__empty">口座を準備中…</p>
           )}
         </section>
+
+        <section className="desk__panel">
+          <h2>シグナルヒント</h2>
+          <p className="desk__panel-lead">
+            BT通過ルール（H1: BB×2.5 · フェイクブレイクLB12 · RSI14）に基づく短文。自動発注はしません。
+          </p>
+          <SignalHints hints={hints} />
+        </section>
       </div>
+
+      <section id="auto-analysis" className="desk__panel desk__panel--wide desk__panel--secondary">
+        <h2>常時自動分析</h2>
+        <p className="desk__panel-lead">
+          バックグラウンドで履歴を定期評価し、通過ルールをシグナルに載せ続けます。ワンショット実行は不要です。
+        </p>
+        <AutoAnalysis ruleSet={ruleSet} onRuleSetChange={setRuleSet} />
+      </section>
     </div>
   );
 }

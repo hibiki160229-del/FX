@@ -9,6 +9,8 @@ import { useEffect, useRef, useState } from "react";
 
 type Props = {
   alerts: EntryAlert[];
+  /** Paper-trade from this alert (buy/sell + stored TP/SL). */
+  onTrade?: (alert: EntryAlert) => void;
 };
 
 function formatPx(n: number) {
@@ -36,7 +38,7 @@ function notifyBrowser(alert: EntryAlert) {
   }
 }
 
-export function EntryAlerts({ alerts }: Props) {
+export function EntryAlerts({ alerts, onTrade }: Props) {
   const [toast, setToast] = useState<EntryAlert | null>(null);
   const [notifState, setNotifState] = useState<
     "unsupported" | "default" | "denied" | "granted"
@@ -162,6 +164,26 @@ export function EntryAlerts({ alerts }: Props) {
                   <li key={r.slice(0, 48)}>{r}</li>
                 ))}
               </ul>
+              {onTrade && (
+                <div className="entry-banner__actions">
+                  <button
+                    type="button"
+                    className={
+                      a.side === "long" ? "btn btn--buy" : "btn btn--sell"
+                    }
+                    data-testid="alert-trade"
+                    onClick={() => onTrade(a)}
+                  >
+                    {a.labelJa}でペーパー発注
+                    <span className="entry-banner__actions-levels">
+                      TP {formatPx(a.takeProfit)} / SL {formatPx(a.stopLoss)}
+                    </span>
+                  </button>
+                  <a className="btn btn--ghost btn--sm" href="#paper-trading">
+                    口座を見る
+                  </a>
+                </div>
+              )}
             </article>
           ))
         )}

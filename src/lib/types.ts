@@ -30,6 +30,12 @@ export type Position = {
   lots: number;
   entryPrice: number;
   openedAt: number;
+  /** Reference TP from TA levels at open (optional for legacy rows). */
+  takeProfit?: number;
+  /** Reference SL from TA levels at open (optional for legacy rows). */
+  stopLoss?: number;
+  /** Why the ticket was opened (manual / signal title). */
+  note?: string;
 };
 
 export type TradeLogEntry = {

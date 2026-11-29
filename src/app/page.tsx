@@ -28,20 +28,16 @@ export default async function Home() {
           </p>
           <h1 className="hero__headline">
             ドル円の流れを、静かに読む。
-            <span className="hero__headline-follow">
-              感情は捨てろ、論理を信じろ。
-            </span>
           </h1>
           <p className="hero__lead">
-            Yahoo
-            Financeの準リアルタイム価格をシグナルとエントリーに反映し、足は約30秒で補完します。常時分析がルールを回し続けます。
+            準リアルタイムのチャートと、通過したテクニカルだけが残るデスク。
           </p>
           <div className="hero__cta">
-            <a className="btn btn--primary" href="#entry-alerts">
-              エントリーアラートへ
+            <a className="btn btn--primary" href="#desk">
+              デスクを開く
             </a>
-            <a className="btn btn--ghost" href="#desk">
-              チャート・ペーパー取引へ
+            <a className="btn btn--ghost" href="#entry-alerts">
+              エントリーを見る
             </a>
           </div>
         </div>
@@ -53,9 +49,8 @@ export default async function Home() {
 
       <footer className="footer">
         <p>
-          円脈 ENMYAKU — 学習・検証用。リアルマネー・自動発注は対象外です。相場は
-          Yahoo Finance
-          準リアルタイム優先（APIキー不要）。OANDA デモは任意の追加ソースです。
+          円脈 ENMYAKU — 学習・検証用のペーパー取引。リアルマネー・ブローカー自動発注は対象外。価格は
+          Yahoo 準リアルタイム、足は Twelve Data（キー時）／Yahoo。
         </p>
       </footer>
     </main>
