@@ -158,6 +158,7 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
       });
+      if (res.status === 403) return;
       if (!res.ok) return;
       const json = (await res.json()) as {
         ran: boolean;
@@ -223,6 +224,9 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
         }),
       });
       if (!res.ok) {
+        if (res.status === 403) {
+          throw new Error("管理トークンが必要です（公開モード保護中）");
+        }
         const j = (await res.json().catch(() => null)) as {
           error?: string;
           loop?: AnalysisLoopSnapshot;

@@ -10,6 +10,7 @@ import {
 } from "@/lib/analysis/rate-limit";
 import { tickAnalysis } from "@/lib/analysis/scheduler";
 import { getLastAnalysisResult } from "@/lib/analysis/server-store";
+import { requireAdminToken } from "@/lib/server/auth";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -22,6 +23,14 @@ export const maxDuration = 60;
  * Body (optional JSON): { range?, interval?, includeWeb?, autoPromote? }
  */
 export async function POST(req: Request) {
+  const auth = requireAdminToken(req);
+  if (!auth.ok) {
+    return NextResponse.json(
+      { error: "admin authorization required", reason: auth.reason },
+      { status: 403 },
+    );
+  }
+
   const key = `analyze:${clientKeyFromRequest(req)}`;
   const rl = takeRateLimit(
     key,

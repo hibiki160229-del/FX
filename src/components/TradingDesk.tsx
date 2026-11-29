@@ -120,13 +120,13 @@ export function TradingDesk({ initial }: Props) {
     setNotices(loadNotices());
   }, []);
 
-  // Pull server-watched signals (works even when this tab was closed) + keepalive tick.
+  // Pull server-watched signals (works even when this tab was closed).
+  // Server-side signal watcher runs on its own scheduler/keepalive.
   useEffect(() => {
     let cancelled = false;
 
     const sync = async () => {
       try {
-        await fetch("/api/signals/tick", { method: "POST" }).catch(() => null);
         const res = await fetch("/api/signals/recent", { cache: "no-store" });
         if (!res.ok || cancelled) return;
         const json = (await res.json()) as {

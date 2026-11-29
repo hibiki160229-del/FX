@@ -15,7 +15,9 @@ export type RuleId =
   | "consol_break"
   | "inside_bar_break"
   | "bb_squeeze_break"
-  | "false_break";
+  | "false_break"
+  | "double_bottom_break"
+  | "double_top_break";
 
 export type RuleParams = {
   ma_cross: { fast: number; slow: number };
@@ -79,6 +81,32 @@ export type RuleParams = {
     lookback: number;
     trendPeriod?: number;
     trendKind?: "sma" | "ema";
+  };
+  /**
+   * Double bottom (W) + neckline breakout.
+   * Detect two nearby local lows in the recent window and trigger long when
+   * close breaks above the neckline (high between the two lows).
+   */
+  double_bottom_break: {
+    lookback: number;
+    minSeparation: number;
+    maxSeparation: number;
+    troughTolerancePct: number;
+    necklineBufferAtr: number;
+    atrPeriod: number;
+  };
+  /**
+   * Double top (M) + neckline breakdown.
+   * Detect two nearby local highs in the recent window and trigger short when
+   * close breaks below the neckline (low between the two highs).
+   */
+  double_top_break: {
+    lookback: number;
+    minSeparation: number;
+    maxSeparation: number;
+    peakTolerancePct: number;
+    necklineBufferAtr: number;
+    atrPeriod: number;
   };
 };
 
@@ -173,6 +201,32 @@ export const DEFAULT_RULE_SET: SignalRuleSet = {
       enabled: true,
       params: { lookback: 12 },
     },
+    {
+      id: "double_bottom_break",
+      labelJa: "ダブルボトム上抜け",
+      enabled: true,
+      params: {
+        lookback: 48,
+        minSeparation: 6,
+        maxSeparation: 36,
+        troughTolerancePct: 0.0018,
+        necklineBufferAtr: 0.08,
+        atrPeriod: 14,
+      },
+    },
+    {
+      id: "double_top_break",
+      labelJa: "ダブルトップ下抜け",
+      enabled: true,
+      params: {
+        lookback: 48,
+        minSeparation: 6,
+        maxSeparation: 36,
+        peakTolerancePct: 0.0018,
+        necklineBufferAtr: 0.08,
+        atrPeriod: 14,
+      },
+    },
   ],
 };
 
@@ -216,6 +270,8 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
       enabled: false,
       params: { window: 6, maxRangeAtr: 1.2, atrPeriod: 14 },
     },
+    double_bottom_break: { enabled: false },
+    double_top_break: { enabled: false },
   }),
   // 5m: 60d — BB×1 + FB50 + consol + RSI14 (web/tresta)
   "5m": overlayRuleSet(DEFAULT_RULE_SET, {
@@ -225,6 +281,8 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
       enabled: true,
       params: { window: 6, maxRangeAtr: 1.2, atrPeriod: 14 },
     },
+    double_bottom_break: { enabled: false },
+    double_top_break: { enabled: false },
   }),
   // 15m: 60d — BB×1 + FB LB50
   "15m": overlayRuleSet(DEFAULT_RULE_SET, {

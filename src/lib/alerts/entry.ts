@@ -6,6 +6,78 @@ import {
   type EntrySide,
 } from "./types";
 
+function bodySize(b: OhlcvBar) {
+  return Math.abs(b.close - b.open);
+}
+
+function rangeSize(b: OhlcvBar) {
+  return Math.max(1e-9, b.high - b.low);
+}
+
+function lowerWick(b: OhlcvBar) {
+  return Math.min(b.open, b.close) - b.low;
+}
+
+function upperWick(b: OhlcvBar) {
+  return b.high - Math.max(b.open, b.close);
+}
+
+/**
+ * Price-action confirmation gate.
+ * We only emit entry alerts when the latest candle shows a chart shape that
+ * matches the intended direction (breakout / engulfing / rejection wick).
+ */
+function chartConfirms(
+  side: EntrySide,
+  bars: OhlcvBar[],
+): boolean {
+  if (bars.length < 3) return false;
+  const c0 = bars[bars.length - 1];
+  const c1 = bars[bars.length - 2];
+  const c2 = bars[bars.length - 3];
+
+  const bullishClose = c0.close > c0.open;
+  const bearishClose = c0.close < c0.open;
+  const breakoutUp = c0.close > c1.high;
+  const breakoutDown = c0.close < c1.low;
+
+  const bullishEngulf =
+    c1.close < c1.open &&
+    c0.close > c0.open &&
+    c0.open <= c1.close &&
+    c0.close >= c1.open;
+  const bearishEngulf =
+    c1.close > c1.open &&
+    c0.close < c0.open &&
+    c0.open >= c1.close &&
+    c0.close <= c1.open;
+
+  const rejLong =
+    lowerWick(c0) / rangeSize(c0) >= 0.45 &&
+    bodySize(c0) / rangeSize(c0) >= 0.2 &&
+    c0.close >= c1.close;
+  const rejShort =
+    upperWick(c0) / rangeSize(c0) >= 0.45 &&
+    bodySize(c0) / rangeSize(c0) >= 0.2 &&
+    c0.close <= c1.close;
+
+  const microTrendUp = c1.close > c2.close;
+  const microTrendDown = c1.close < c2.close;
+
+  if (side === "long") {
+    return (
+      (breakoutUp && bullishClose) ||
+      bullishEngulf ||
+      (rejLong && microTrendUp)
+    );
+  }
+  return (
+    (breakoutDown && bearishClose) ||
+    bearishEngulf ||
+    (rejShort && microTrendDown)
+  );
+}
+
 function fingerprint(
   side: EntrySide,
   at: number,
@@ -22,6 +94,7 @@ function aggregateSide(
 ): EntryAlert | null {
   const matched = hints.filter((h) => h.side === side);
   if (matched.length === 0) return null;
+  if (!chartConfirms(side, bars)) return null;
 
   const strength =
     matched.reduce((s, h) => s + h.strength, 0) / matched.length;

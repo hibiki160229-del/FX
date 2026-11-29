@@ -14,6 +14,8 @@ const LABELS: Record<RuleId, string> = {
   inside_bar_break: "インサイドバーブレイク",
   bb_squeeze_break: "BBスクイーズブレイク",
   false_break: "フェイクブレイク反転",
+  double_bottom_break: "ダブルボトム上抜け",
+  double_top_break: "ダブルトップ下抜け",
 };
 
 function cand(
@@ -180,6 +182,32 @@ export function seedCandidates(): RuleCandidate[] {
       { lookback: 10, trendPeriod: 50, trendKind: "sma" },
       "seed",
       "FB LB10+SMA50",
+    ),
+    cand(
+      "double_bottom_break",
+      {
+        lookback: 48,
+        minSeparation: 6,
+        maxSeparation: 36,
+        troughTolerancePct: 0.0018,
+        necklineBufferAtr: 0.08,
+        atrPeriod: 14,
+      },
+      "seed",
+      "ダブルボトム＋ネックライン上抜け",
+    ),
+    cand(
+      "double_top_break",
+      {
+        lookback: 48,
+        minSeparation: 6,
+        maxSeparation: 36,
+        peakTolerancePct: 0.0018,
+        necklineBufferAtr: 0.08,
+        atrPeriod: 14,
+      },
+      "seed",
+      "ダブルトップ＋ネックライン下抜け",
     ),
   );
 
