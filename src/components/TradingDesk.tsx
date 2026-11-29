@@ -7,6 +7,7 @@ import { EntryAlerts } from "@/components/EntryAlerts";
 import { IndicatorToggles } from "@/components/IndicatorToggles";
 import { NoticeFeed, noticeAsAlert } from "@/components/NoticeFeed";
 import { PaperTrading } from "@/components/PaperTrading";
+import { PnlTracker } from "@/components/PnlTracker";
 import { SignalHints } from "@/components/SignalHints";
 import { buildEntryAlerts, type EntryAlert } from "@/lib/alerts";
 import { loadSignalRuleSet } from "@/lib/analysis";
@@ -412,6 +413,9 @@ export function TradingDesk({ initial }: Props) {
               {bias.side === "long" ? "買い優勢" : "売り優勢"}
             </span>
           )}
+          <a className="desk__notice-link" href="#pnl-tracker">
+            損益
+          </a>
           <a className="desk__notice-link" href="#notices">
             お知らせ
             {noticeUnread > 0 ? (
@@ -472,6 +476,8 @@ export function TradingDesk({ initial }: Props) {
           <p className="paper__empty">口座を準備中…</p>
         )}
       </section>
+
+      <PnlTracker mark={mark} notices={notices} paper={paper} />
 
       <NoticeFeed
         items={notices}

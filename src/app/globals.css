@@ -1463,7 +1463,19 @@ a {
 }
 
 .paper__stats--primary {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.paper__pnl-link {
+  margin: -0.35rem 0 1rem;
+  font-size: 0.78rem;
+  color: rgba(232, 240, 242, 0.5);
+}
+
+.paper__pnl-link a {
+  color: var(--gold-soft);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
 }
 
 .paper__stats--secondary {
@@ -1487,11 +1499,190 @@ a {
   margin-bottom: 1rem;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 720px) {
   .paper__stats,
   .paper__stats--primary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+/* —— 損益パネル —— */
+.pnl {
+  margin: 0 0 1.75rem;
+  padding: 1.1rem 0 0.25rem;
+  border-top: 1px solid rgba(158, 196, 210, 0.14);
+}
+
+.pnl__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.35rem;
+}
+
+.pnl__title {
+  margin: 0;
+  font-family: var(--font-display), serif;
+  font-size: 1.35rem;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+}
+
+.pnl__mark {
+  margin: 0;
+  font-size: 0.85rem;
+  color: rgba(232, 240, 242, 0.55);
+  font-variant-numeric: tabular-nums;
+}
+
+.pnl__mark strong {
+  color: var(--gold-soft);
+  font-size: 1.05rem;
+}
+
+.pnl__lead {
+  margin: 0 0 1.15rem;
+  font-size: 0.86rem;
+  line-height: 1.7;
+  color: rgba(232, 240, 242, 0.55);
+  max-width: 46rem;
+}
+
+.pnl__grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.25rem 1.5rem;
+}
+
+.pnl__card--wide {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 860px) {
+  .pnl__grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.pnl__card-title {
+  margin: 0 0 0.25rem;
+  font-size: 0.95rem;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+}
+
+.pnl__card-lead {
+  margin: 0 0 0.75rem;
+  font-size: 0.78rem;
+  line-height: 1.55;
+  color: rgba(232, 240, 242, 0.48);
+}
+
+.pnl__total {
+  margin: 0 0 0.75rem;
+  font-size: 1.15rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.pnl__empty {
+  margin: 0;
+  font-size: 0.88rem;
+  color: rgba(232, 240, 242, 0.45);
+}
+
+.pnl__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.pnl__row {
+  padding: 0.65rem 0 0.75rem 0.75rem;
+  border-bottom: 1px solid rgba(158, 196, 210, 0.1);
+  border-left: 2px solid var(--line);
+}
+
+.pnl__row--long {
+  border-left-color: var(--up);
+}
+
+.pnl__row--short {
+  border-left-color: var(--down);
+}
+
+.pnl__row-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+  margin-bottom: 0.2rem;
+}
+
+.pnl__side {
+  font-family: var(--font-display), serif;
+  font-size: 0.95rem;
+  letter-spacing: 0.06em;
+}
+
+.pnl__side--long {
+  color: var(--up);
+}
+
+.pnl__side--short {
+  color: var(--down);
+}
+
+.pnl__side--neutral {
+  color: rgba(232, 240, 242, 0.78);
+  font-family: var(--font-body), sans-serif;
+  font-size: 0.85rem;
+  letter-spacing: 0.02em;
+}
+
+.pnl__when {
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: rgba(232, 240, 242, 0.42);
+}
+
+.pnl__row-title {
+  margin: 0 0 0.25rem;
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.pnl__meta,
+.pnl__levels {
+  margin: 0 0 0.2rem;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  color: rgba(232, 240, 242, 0.58);
+  line-height: 1.5;
+}
+
+.pnl__zone {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.pnl__amount {
+  margin: 0.35rem 0 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.pnl__amount-note {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: rgba(232, 240, 242, 0.45);
 }
 
 .paper__ticket-note {
