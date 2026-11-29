@@ -99,18 +99,17 @@ npm run dev
 
 ## 休止防止（無料・GitHub Actions）
 
-Private の Cursor アプリはアイドルで休止しうるため、リポジトリの GitHub Actions（`.github/workflows/keepalive.yml`）が **5分ごと**に次を叩きます。
+Cursor アプリはアイドルで休止しうるため、GitHub Actions（`.github/workflows/keepalive.yml`）が **5分ごと**に次を叩きます。
 
 - `POST /api/signals/tick` — シグナル監視＋プッシュ
 - `POST /api/analysis/tick` — 常時分析の keepalive
 
-### セットアップ（1回）
+### セットアップ（推奨・キー不要）
 
-1. [Cursor Dashboard → API Keys](https://cursor.com/dashboard?tab=integrations) で Personal API Key を作成
-2. GitHub リポジトリ **Settings → Secrets and variables → Actions** に `CURSOR_API_KEY` を追加
-3. Actions タブで `keepalive` を **Run workflow**（手動）して 200 を確認
+1. Cursor → **Apps → enmyaku** → Overview の **Access** を **Public** にする  
+2. GitHub Actions で `keepalive` を **Run workflow** → `HTTP 200` を確認  
 
-ヘッダ `x-cursor-app-token` で Private アプリにアクセスします（[Cursor Apps ドキュメント](https://cursor.com/docs/cloud-agent/apps)）。キーは Actions の Secret のみに置き、リポジトリやチャットに貼らないでください。
+（任意）Private のままにする場合は Open apps 権限付き API キーを GitHub Secret `CURSOR_API_KEY` に置く。通常の Dashboard API Key では 401/403 になります。
 
 ## スコープ外（v1）
 

@@ -1,5 +1,6 @@
-# Wake the private Cursor app so the signal watcher does not sleep.
-# Requires repo secret CURSOR_API_KEY (Cursor Dashboard → API Keys).
+# Wake enmyaku so the signal watcher does not sleep.
+# Easiest: set the app Access to Public (no API key needed).
+# Optional: set repo secret CURSOR_API_KEY with an Open-apps key.
 name: keepalive
 
 on:
@@ -19,18 +20,24 @@ jobs:
           APP_URL: https://enmyaku.apps.grok.bot
         run: |
           set -euo pipefail
-          if [ -z "${CURSOR_API_KEY:-}" ]; then
-            echo "::error::Add repository secret CURSOR_API_KEY (Cursor Dashboard → API Keys)."
-            exit 1
+          hdrs=(-H "Content-Type: application/json")
+          if [ -n "${CURSOR_API_KEY:-}" ]; then
+            hdrs+=(-H "x-cursor-app-token: ${CURSOR_API_KEY}")
+            echo "Using CURSOR_API_KEY header"
+          else
+            echo "No CURSOR_API_KEY — expecting Public app access"
           fi
           code=$(curl -sS -o /tmp/tick.json -w "%{http_code}" -X POST \
             "${APP_URL}/api/signals/tick" \
-            -H "x-cursor-app-token: ${CURSOR_API_KEY}" \
-            -H "Content-Type: application/json" \
+            "${hdrs[@]}" \
             --max-time 60)
           echo "HTTP ${code}"
           head -c 500 /tmp/tick.json || true
           echo
+          if [ "${code}" = "401" ] || [ "${code}" = "403" ]; then
+            echo "::error::App still requires Cursor sign-in. On Apps > enmyaku set Access to Public (or use an Open-apps API key as CURSOR_API_KEY)."
+            exit 1
+          fi
           case "${code}" in
             200|204) exit 0 ;;
             *) exit 1 ;;
@@ -42,14 +49,21 @@ jobs:
           APP_URL: https://enmyaku.apps.grok.bot
         run: |
           set -euo pipefail
+          hdrs=(-H "Content-Type: application/json")
+          if [ -n "${CURSOR_API_KEY:-}" ]; then
+            hdrs+=(-H "x-cursor-app-token: ${CURSOR_API_KEY}")
+          fi
           code=$(curl -sS -o /tmp/analysis.json -w "%{http_code}" -X POST \
             "${APP_URL}/api/analysis/tick" \
-            -H "x-cursor-app-token: ${CURSOR_API_KEY}" \
-            -H "Content-Type: application/json" \
+            "${hdrs[@]}" \
             --max-time 120)
           echo "HTTP ${code}"
           head -c 500 /tmp/analysis.json || true
           echo
+          if [ "${code}" = "401" ] || [ "${code}" = "403" ]; then
+            echo "::error::App still requires Cursor sign-in. Set Access to Public on Apps > enmyaku."
+            exit 1
+          fi
           case "${code}" in
             200|204) exit 0 ;;
             *) exit 1 ;;
