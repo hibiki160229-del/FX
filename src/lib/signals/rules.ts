@@ -594,6 +594,71 @@ export function evaluateSignals(
     }
   }
 
+  const dtRule = getRule(ruleSet, "double_top_break");
+  if (dtRule?.enabled) {
+    const {
+      lookback,
+      minSeparation,
+      maxSeparation,
+      peakTolerancePct,
+      necklineBufferAtr,
+      atrPeriod,
+    } = dtRule.params;
+    if (i >= Math.max(lookback + 3, atrPeriod + 2)) {
+      const start = Math.max(1, i - lookback);
+      const highs: Array<{ idx: number; high: number }> = [];
+      for (let j = start; j < i; j++) {
+        const prevHigh = bars[j - 1]?.high;
+        const curHigh = bars[j].high;
+        const nextHigh = bars[j + 1]?.high;
+        if (
+          prevHigh != null &&
+          nextHigh != null &&
+          curHigh >= prevHigh &&
+          curHigh >= nextHigh
+        ) {
+          highs.push({ idx: j, high: curHigh });
+        }
+      }
+      if (highs.length >= 2) {
+        const atrSeries = atr(bars, atrPeriod);
+        const a = atrSeries[i];
+        const atrBuf = a != null ? a * necklineBufferAtr : 0;
+        const right = highs[highs.length - 1];
+        for (let k = highs.length - 2; k >= 0; k--) {
+          const left = highs[k];
+          const sep = right.idx - left.idx;
+          if (sep < minSeparation || sep > maxSeparation) continue;
+          const nearEq =
+            Math.abs(left.high - right.high) / Math.max(left.high, 1e-9) <=
+            peakTolerancePct;
+          if (!nearEq) continue;
+
+          let neckline = Infinity;
+          for (let m = left.idx + 1; m < right.idx; m++) {
+            if (bars[m].low < neckline) neckline = bars[m].low;
+          }
+          if (!Number.isFinite(neckline)) continue;
+
+          const broke =
+            bars[i - 1].close >= neckline - atrBuf &&
+            close < neckline - atrBuf;
+          if (!broke) continue;
+
+          hints.push({
+            id: "double-top-break",
+            side: "short",
+            title: "ダブルトップ下抜け",
+            reason: `同程度の高値2点（間隔${sep}本）後、ネックラインを終値で下抜け。動画で学んだMトップ転換の自動検出です。`,
+            strength: 0.86,
+            at,
+          });
+          break;
+        }
+      }
+    }
+  }
+
   return hints.sort((a, b) => b.strength - a.strength);
 }
 

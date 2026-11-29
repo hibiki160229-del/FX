@@ -15,6 +15,7 @@ const LABELS: Record<RuleId, string> = {
   bb_squeeze_break: "BBスクイーズブレイク",
   false_break: "フェイクブレイク反転",
   double_bottom_break: "ダブルボトム上抜け",
+  double_top_break: "ダブルトップ下抜け",
 };
 
 function cand(
@@ -194,6 +195,19 @@ export function seedCandidates(): RuleCandidate[] {
       },
       "seed",
       "ダブルボトム＋ネックライン上抜け",
+    ),
+    cand(
+      "double_top_break",
+      {
+        lookback: 48,
+        minSeparation: 6,
+        maxSeparation: 36,
+        peakTolerancePct: 0.0018,
+        necklineBufferAtr: 0.08,
+        atrPeriod: 14,
+      },
+      "seed",
+      "ダブルトップ＋ネックライン下抜け",
     ),
   );
 

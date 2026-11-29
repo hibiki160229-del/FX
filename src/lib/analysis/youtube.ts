@@ -368,6 +368,32 @@ export function youtubeCandidates(): RuleCandidate[] {
       "ダブルトップ/H&S等のビルドアップ抜け近似（DF9u / T5uZ）",
     ),
     yt(
+      "double_bottom_break",
+      {
+        lookback: 48,
+        minSeparation: 6,
+        maxSeparation: 36,
+        troughTolerancePct: 0.0018,
+        necklineBufferAtr: 0.08,
+        atrPeriod: 14,
+      },
+      "Rayner Teo",
+      "Wボトム→ネックライン上抜け（反転パターン）",
+    ),
+    yt(
+      "double_top_break",
+      {
+        lookback: 48,
+        minSeparation: 6,
+        maxSeparation: 36,
+        peakTolerancePct: 0.0018,
+        necklineBufferAtr: 0.08,
+        atrPeriod: 14,
+      },
+      "Rayner Teo",
+      "Mトップ→ネックライン下抜け（反転パターン）",
+    ),
+    yt(
       "consol_break",
       { window: 20, maxRangeAtr: 1.5, atrPeriod: 14 },
       "Rayner Teo",

@@ -332,6 +332,56 @@ export function sideAtBar(
       }
       return null;
     }
+    case "double_top_break": {
+      const {
+        lookback,
+        minSeparation,
+        maxSeparation,
+        peakTolerancePct,
+        necklineBufferAtr,
+        atrPeriod,
+      } = rule.params as RuleParams["double_top_break"];
+      if (i < Math.max(lookback + 3, atrPeriod + 2)) return null;
+      const start = Math.max(1, i - lookback);
+      const highs: Array<{ idx: number; high: number }> = [];
+      for (let j = start; j < i; j++) {
+        const prevHigh = bars[j - 1]?.high;
+        const curHigh = bars[j].high;
+        const nextHigh = bars[j + 1]?.high;
+        if (
+          prevHigh != null &&
+          nextHigh != null &&
+          curHigh >= prevHigh &&
+          curHigh >= nextHigh
+        ) {
+          highs.push({ idx: j, high: curHigh });
+        }
+      }
+      if (highs.length < 2) return null;
+      const atrSeries = atr(bars, atrPeriod);
+      const a = atrSeries[i];
+      const atrBuf = a != null ? a * necklineBufferAtr : 0;
+      const right = highs[highs.length - 1];
+      for (let k = highs.length - 2; k >= 0; k--) {
+        const left = highs[k];
+        const sep = right.idx - left.idx;
+        if (sep < minSeparation || sep > maxSeparation) continue;
+        const nearEq =
+          Math.abs(left.high - right.high) / Math.max(left.high, 1e-9) <=
+          peakTolerancePct;
+        if (!nearEq) continue;
+        let neckline = Infinity;
+        for (let m = left.idx + 1; m < right.idx; m++) {
+          if (bars[m].low < neckline) neckline = bars[m].low;
+        }
+        if (!Number.isFinite(neckline)) continue;
+        const broke =
+          bars[i - 1].close >= neckline - atrBuf &&
+          bars[i].close < neckline - atrBuf;
+        if (broke) return "short";
+      }
+      return null;
+    }
     default:
       return null;
   }
@@ -516,6 +566,7 @@ export function makeSideLookup(
     case "bb_squeeze_break":
     case "false_break":
     case "double_bottom_break":
+    case "double_top_break":
       return (i) => sideAtBar(bars, i, def);
     default:
       return (i) => sideAtBar(bars, i, def);
