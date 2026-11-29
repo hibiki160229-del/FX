@@ -88,7 +88,7 @@ Cursor クライアントまたは [Secrets 設定](https://cursor.com/dashboard
 
 プロバイダ抽象: `src/lib/providers/`（Twelve Data / Yahoo / 任意 OANDA / sample）。デスク定数: `src/lib/realtime/`。
 
-## 起動
+## 起動（ローカル）
 
 ```bash
 npm install
@@ -96,6 +96,21 @@ npm run dev
 ```
 
 ブラウザで http://localhost:3000 を開く。
+
+## 常時起動（Fly.io）
+
+Cursor Apps はアイドルで休止しうるため、シグナル監視を止めない本番は **Fly.io**（`auto_stop_machines = off` / `min_machines_running = 1`）を使う。
+
+```bash
+# 要: fly auth login
+fly apps create enmyaku   # 名前が取られていれば別名
+fly volumes create enmyaku_data --region nrt --size 1
+fly secrets set VAPID_PUBLIC_KEY=... VAPID_PRIVATE_KEY=... VAPID_SUBJECT=mailto:you@example.com
+# 任意: TWELVE_DATA_API_KEY=...
+fly deploy
+```
+
+永続ボリューム `/app/.data` に VAPID・購読を保存。ヘルスチェックは `GET /`。リージョン既定は `nrt`（東京）。
 
 ## スコープ外（v1）
 
