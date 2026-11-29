@@ -8,9 +8,12 @@ import {
   type LiveQuote,
 } from "@/lib/providers";
 import { YAHOO_SSE_POLL_MS } from "@/lib/realtime/config";
+import { beginSseConnection, endSseConnection } from "@/lib/server/sse-limit";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+const MAX_SSE_CONNECTIONS_PER_IP = 3;
+const MAX_SSE_DURATION_MS = 2 * 60_000;
 
 function sseEncode(event: string, data: unknown): Uint8Array {
   const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -23,9 +26,29 @@ function sseEncode(event: string, data: unknown): Uint8Array {
  * Optional: OANDA practice stream when secrets are set, then REST/S5, then Yahoo.
  */
 export async function GET(request: Request) {
+  const conn = beginSseConnection(request, MAX_SSE_CONNECTIONS_PER_IP);
+  if (!conn.ok) {
+    return new Response(
+      JSON.stringify({
+        error: "too_many_connections",
+        messageJa: "同時接続数が上限を超えています。",
+      }),
+      {
+        status: 429,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      },
+    );
+  }
+
   const abort = new AbortController();
   request.signal.addEventListener("abort", () => abort.abort());
   const oandaConfigured = isOandaConfigured();
+  const maxDurationTimer = setTimeout(() => abort.abort(), MAX_SSE_DURATION_MS);
+  const finalize = () => {
+    clearTimeout(maxDurationTimer);
+    endSseConnection(conn.ip);
+  };
+  abort.signal.addEventListener("abort", finalize, { once: true });
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -118,9 +141,11 @@ export async function GET(request: Request) {
       } catch {
         // already closed
       }
+      finalize();
     },
     cancel() {
       abort.abort();
+      finalize();
     },
   });
 
@@ -151,3 +176,5 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
     );
   });
 }
+
+export const preferredRegion = "auto";

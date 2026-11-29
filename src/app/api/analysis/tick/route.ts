@@ -10,6 +10,7 @@ import {
   startAnalysisScheduler,
   tickAnalysis,
 } from "@/lib/analysis/scheduler";
+import { requireAdminToken } from "@/lib/server/auth";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +21,14 @@ export const maxDuration = 60;
  * Body (optional): { force?: boolean, includeWeb?: boolean }
  */
 export async function POST(req: Request) {
+  const auth = requireAdminToken(req);
+  if (!auth.ok) {
+    return NextResponse.json(
+      { error: "admin authorization required", reason: auth.reason },
+      { status: 403 },
+    );
+  }
+
   const key = `tick:${clientKeyFromRequest(req)}`;
   const rl = takeRateLimit(key, TICK_RATE_LIMIT.limit, TICK_RATE_LIMIT.windowMs);
   if (!rl.allowed) {
