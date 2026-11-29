@@ -1491,6 +1491,111 @@ a {
   color: rgba(232, 240, 242, 0.65);
 }
 
+.paper__positions-count {
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  font-weight: 400;
+  color: rgba(232, 240, 242, 0.45);
+}
+
+.paper__tickets {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.paper__ticket {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.45rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  background: rgba(3, 20, 30, 0.35);
+}
+
+.paper__ticket--long {
+  border-left-color: var(--up);
+}
+
+.paper__ticket--short {
+  border-left-color: var(--down);
+}
+
+.paper__ticket-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.45rem 0.75rem;
+  width: 100%;
+}
+
+.paper__ticket-idx {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.78rem;
+  letter-spacing: 0.06em;
+  color: var(--gold);
+}
+
+.paper__ticket-side {
+  font-family: var(--font-display), serif;
+  font-size: 1.05rem;
+  letter-spacing: 0.08em;
+}
+
+.paper__ticket-side--long {
+  color: var(--up);
+}
+
+.paper__ticket-side--short {
+  color: var(--down);
+}
+
+.paper__ticket-lots {
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  color: rgba(232, 240, 242, 0.7);
+}
+
+.paper__ticket-when {
+  margin-left: auto;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: rgba(232, 240, 242, 0.42);
+}
+
+.paper__ticket-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.55rem 0.85rem;
+  width: 100%;
+  margin: 0.15rem 0 0;
+}
+
+.paper__ticket-stats dt {
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  color: rgba(232, 240, 242, 0.45);
+  margin-bottom: 0.15rem;
+}
+
+.paper__ticket-stats dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+@media (max-width: 640px) {
+  .paper__ticket-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .paper__fold {
   margin-top: 1rem;
 }
@@ -1585,6 +1690,83 @@ a {
   font-size: 1.15rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+.pnl__total-note {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: rgba(232, 240, 242, 0.45);
+}
+
+.pnl__tickets {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+
+@media (max-width: 720px) {
+  .pnl__tickets {
+    grid-template-columns: 1fr;
+  }
+}
+
+.pnl__ticket {
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  background: rgba(3, 20, 30, 0.35);
+}
+
+.pnl__ticket--long {
+  border-left-color: var(--up);
+}
+
+.pnl__ticket--short {
+  border-left-color: var(--down);
+}
+
+.pnl__ticket-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.4rem 0.7rem;
+  margin-bottom: 0.35rem;
+}
+
+.pnl__ticket-idx {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.78rem;
+  letter-spacing: 0.06em;
+  color: var(--gold);
+}
+
+.pnl__ticket-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem 0.75rem;
+  margin: 0.35rem 0 0.45rem;
+}
+
+.pnl__ticket-stats dt {
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  color: rgba(232, 240, 242, 0.45);
+  margin-bottom: 0.12rem;
+}
+
+.pnl__ticket-stats dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.98rem;
+  font-weight: 700;
+}
+
+.pnl__amount--ticket {
+  margin-top: 0.55rem;
+  font-size: 1.2rem;
 }
 
 .pnl__empty {

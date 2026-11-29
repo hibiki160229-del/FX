@@ -143,21 +143,27 @@ export function PnlTracker({ mark, notices, paper }: Props) {
           )}
         </div>
 
-        <div className="pnl__card">
-          <h3 className="pnl__card-title">保有中の含み損益</h3>
+        <div className="pnl__card pnl__card--wide">
+          <h3 className="pnl__card-title">保有中の含み損益（建玉ごと）</h3>
           <p className="pnl__card-lead">
-            建玉があるあいだ、利確・損切前でも現在値での評価損益です。
+            複数あるときは1件ずつ分けて表示します。利確・損切前でも、建玉ごとの現在評価です。
           </p>
           <p
             className={`pnl__total ${openUpnl >= 0 ? "is-up" : "is-down"}`}
           >
             合計 {yen(openUpnl)}
+            {positions.length > 0 ? (
+              <span className="pnl__total-note">
+                {" "}
+                · {positions.length} 建玉
+              </span>
+            ) : null}
           </p>
           {positions.length === 0 ? (
             <p className="pnl__empty">建玉はありません</p>
           ) : (
-            <ul className="pnl__list">
-              {positions.map((p) => {
+            <ul className="pnl__tickets">
+              {positions.map((p, idx) => {
                 const pnl = pricePnlJpy(p.side, p.entryPrice, mark, p.lots);
                 const move = favorableMove(p.side, p.entryPrice, mark);
                 const zone = levelZone(
@@ -166,34 +172,45 @@ export function PnlTracker({ mark, notices, paper }: Props) {
                   p.takeProfit,
                   p.stopLoss,
                 );
+                const sideKey = p.side === "buy" ? "long" : "short";
                 return (
                   <li
                     key={p.id}
-                    className={`pnl__row pnl__row--${p.side === "buy" ? "long" : "short"}`}
+                    className={`pnl__ticket pnl__ticket--${sideKey}`}
                   >
-                    <div className="pnl__row-top">
-                      <span
-                        className={`pnl__side pnl__side--${p.side === "buy" ? "long" : "short"}`}
-                      >
-                        {p.side === "buy" ? "買" : "売"} {p.lots} lot
+                    <div className="pnl__ticket-head">
+                      <span className="pnl__ticket-idx">#{idx + 1}</span>
+                      <span className={`pnl__side pnl__side--${sideKey}`}>
+                        {p.side === "buy" ? "買い" : "売り"} {p.lots} lot
                       </span>
                       <time className="pnl__when">
                         {formatWhen(p.openedAt)}
                       </time>
                     </div>
                     {p.note ? <p className="pnl__row-title">{p.note}</p> : null}
-                    <p className="pnl__meta">
-                      建値 {formatPx(p.entryPrice)} → 現在 {formatPx(mark)}（
-                      {move >= 0 ? "+" : ""}
-                      {move.toFixed(3)}）
-                    </p>
+                    <dl className="pnl__ticket-stats">
+                      <div>
+                        <dt>建値</dt>
+                        <dd>{formatPx(p.entryPrice)}</dd>
+                      </div>
+                      <div>
+                        <dt>現在</dt>
+                        <dd>{formatPx(mark)}</dd>
+                      </div>
+                      <div>
+                        <dt>値幅</dt>
+                        <dd className={move >= 0 ? "is-up" : "is-down"}>
+                          {move >= 0 ? "+" : ""}
+                          {move.toFixed(3)}
+                        </dd>
+                      </div>
+                    </dl>
                     {(p.takeProfit != null || p.stopLoss != null) && (
                       <p className="pnl__levels">
                         利確{" "}
-                        {p.takeProfit != null
-                          ? formatPx(p.takeProfit)
-                          : "—"}{" "}
-                        / 損切{" "}
+                        {p.takeProfit != null ? formatPx(p.takeProfit) : "—"}
+                        {" / "}
+                        損切{" "}
                         {p.stopLoss != null ? formatPx(p.stopLoss) : "—"}
                         {zoneLabel(zone) ? (
                           <span
@@ -210,9 +227,9 @@ export function PnlTracker({ mark, notices, paper }: Props) {
                       </p>
                     )}
                     <p
-                      className={`pnl__amount ${pnl >= 0 ? "is-up" : "is-down"}`}
+                      className={`pnl__amount pnl__amount--ticket ${pnl >= 0 ? "is-up" : "is-down"}`}
                     >
-                      含み損益 {yen(pnl)}
+                      この建玉の損益 {yen(pnl)}
                     </p>
                   </li>
                 );

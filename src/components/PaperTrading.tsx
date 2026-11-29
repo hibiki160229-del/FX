@@ -149,12 +149,20 @@ export function PaperTrading({ state, mark, bars, onChange }: Props) {
       )}
 
       <section className="paper__positions">
-        <h3>建玉</h3>
+        <h3>
+          建玉
+          {state.positions.length > 0 ? (
+            <span className="paper__positions-count">
+              {" "}
+              {state.positions.length} 件（1件ずつ表示）
+            </span>
+          ) : null}
+        </h3>
         {state.positions.length === 0 ? (
           <p className="paper__empty">建玉はありません</p>
         ) : (
-          <ul className="paper__list">
-            {state.positions.map((p) => {
+          <ul className="paper__tickets">
+            {state.positions.map((p, idx) => {
               const dir = p.side === "buy" ? 1 : -1;
               const pnl = (mark - p.entryPrice) * dir * (p.lots * 100_000);
               const fallback = levelsForPosition(p.side, p.entryPrice, bars);
@@ -162,35 +170,67 @@ export function PaperTrading({ state, mark, bars, onChange }: Props) {
               const sl = p.stopLoss ?? fallback.stopLoss;
               const hitTp = p.side === "buy" ? mark >= tp : mark <= tp;
               const hitSl = p.side === "buy" ? mark <= sl : mark >= sl;
+              const move = (mark - p.entryPrice) * dir;
               return (
-                <li key={p.id}>
-                  <div className="paper__pos">
-                    <div>
-                      <strong>{p.side === "buy" ? "買" : "売"}</strong>{" "}
-                      {p.lots} lot @ {p.entryPrice.toFixed(3)}
-                      <span className={pnl >= 0 ? "is-up" : "is-down"}>
-                        {" "}
-                        {yen(pnl)}
-                      </span>
-                    </div>
-                    <p className="paper__tpsl">
-                      利確{" "}
-                      <span className={hitTp ? "is-up" : undefined}>
-                        {tp.toFixed(3)}
-                      </span>
-                      {" / "}
-                      損切{" "}
-                      <span className={hitSl ? "is-down" : undefined}>
-                        {sl.toFixed(3)}
-                      </span>
-                      {hitTp && (
-                        <span className="paper__hint is-up"> 利確圏</span>
-                      )}
-                      {hitSl && !hitTp && (
-                        <span className="paper__hint is-down"> 損切圏</span>
-                      )}
-                    </p>
+                <li
+                  key={p.id}
+                  className={`paper__ticket paper__ticket--${p.side === "buy" ? "long" : "short"}`}
+                >
+                  <div className="paper__ticket-head">
+                    <span className="paper__ticket-idx">#{idx + 1}</span>
+                    <span
+                      className={`paper__ticket-side paper__ticket-side--${p.side === "buy" ? "long" : "short"}`}
+                    >
+                      {p.side === "buy" ? "買い" : "売り"}
+                    </span>
+                    <span className="paper__ticket-lots">{p.lots} lot</span>
+                    <time className="paper__ticket-when">
+                      {formatAt(p.openedAt)}
+                    </time>
                   </div>
+                  {p.note ? (
+                    <p className="paper__ticket-note">{p.note}</p>
+                  ) : null}
+                  <dl className="paper__ticket-stats">
+                    <div>
+                      <dt>建値</dt>
+                      <dd>{p.entryPrice.toFixed(3)}</dd>
+                    </div>
+                    <div>
+                      <dt>現在</dt>
+                      <dd>{mark.toFixed(3)}</dd>
+                    </div>
+                    <div>
+                      <dt>値幅</dt>
+                      <dd className={move >= 0 ? "is-up" : "is-down"}>
+                        {move >= 0 ? "+" : ""}
+                        {move.toFixed(3)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>この建玉の損益</dt>
+                      <dd className={pnl >= 0 ? "is-up" : "is-down"}>
+                        {yen(pnl)}
+                      </dd>
+                    </div>
+                  </dl>
+                  <p className="paper__tpsl">
+                    利確{" "}
+                    <span className={hitTp ? "is-up" : undefined}>
+                      {tp.toFixed(3)}
+                    </span>
+                    {" / "}
+                    損切{" "}
+                    <span className={hitSl ? "is-down" : undefined}>
+                      {sl.toFixed(3)}
+                    </span>
+                    {hitTp && (
+                      <span className="paper__hint is-up"> 利確圏</span>
+                    )}
+                    {hitSl && !hitTp && (
+                      <span className="paper__hint is-down"> 損切圏</span>
+                    )}
+                  </p>
                   <button
                     type="button"
                     className="btn btn--ghost btn--sm"
@@ -198,11 +238,11 @@ export function PaperTrading({ state, mark, bars, onChange }: Props) {
                     onClick={() =>
                       commit(
                         closePosition(state, p.id, mark),
-                        `決済 @ ${mark.toFixed(3)}`,
+                        `建玉 #${idx + 1} 決済 @ ${mark.toFixed(3)}（${yen(pnl)}）`,
                       )
                     }
                   >
-                    決済
+                    この建玉を決済
                   </button>
                 </li>
               );
