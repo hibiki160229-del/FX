@@ -9,7 +9,8 @@ USD/JPY テクニカル分析＆ペーパー取引の Web アプリ（v1）。
 - 指標トグル: MA / EMA / RSI / MACD / Bollinger
 - **常時自動分析** — 約 **5分** 周期で時間足 OHLCV 取得→バックテスト→通過ルール自動採用
 - ルールベースのシグナルヒント（日本語）
-- エントリーアラート（トースト／任意のブラウザ通知）
+- エントリーアラート（トースト／お知らせフィード）
+- **スマホ Web Push** — サーバーが約1分ごとにシグナル監視。デスクを閉じてもプッシュ（PWA／ホーム画面追加。iOS は 16.4+ でホーム追加後）
 - ペーパー取引（残高・建玉・PnL・履歴、localStorage）
 
 ## ライブ価格（デフォルト・無料）
@@ -66,6 +67,24 @@ Cursor クライアントまたは [Secrets 設定](https://cursor.com/dashboard
 | `GET /api/analysis/status` | 最終実行・次回予定 |
 | `POST /api/analysis/tick` | 期限到来時実行（keepalive） |
 | `POST /api/analyze` | 手動再実行 |
+| `GET /api/push/vapid` | Web Push 公開鍵 |
+| `POST /api/push/subscribe` | 購読登録 |
+| `POST /api/push/unsubscribe` | 購読解除 |
+| `GET /api/signals/recent` | サーバー監視のお知らせ |
+| `POST /api/signals/tick` | シグナル監視 keepalive |
+| `instrumentation.ts` → `startSignalWatcher()` | 約1分周期のシグナル監視＋プッシュ |
+
+### Web Push（任意・推奨）
+
+未設定時は起動時に `.data/vapid.json` へ自動生成します。再デプロイでキーが変わると購読が無効になるため、本番では Secrets に固定を推奨:
+
+| 名前 | 内容 |
+|------|------|
+| `VAPID_PUBLIC_KEY` | VAPID 公開鍵 |
+| `VAPID_PRIVATE_KEY` | VAPID 秘密鍵 |
+| `VAPID_SUBJECT` | 例: `mailto:you@example.com`（任意） |
+
+デスクの「スマホ通知」からオン。iPhone はホーム画面追加後に通知許可。
 
 プロバイダ抽象: `src/lib/providers/`（Twelve Data / Yahoo / 任意 OANDA / sample）。デスク定数: `src/lib/realtime/`。
 

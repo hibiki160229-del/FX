@@ -1,0 +1,203 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+
+type Status =
+  | "loading"
+  | "unsupported"
+  | "ios-install"
+  | "denied"
+  | "off"
+  | "on"
+  | "error";
+
+function urlBase64ToUint8Array(base64String: string) {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(base64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+function isIos() {
+  if (typeof navigator === "undefined") return false;
+  return /iPad|iPhone|iPod/.test(navigator.userAgent);
+}
+
+function isStandalone() {
+  if (typeof window === "undefined") return false;
+  const nav = window.navigator as Navigator & { standalone?: boolean };
+  return (
+    window.matchMedia("(display-mode: standalone)").matches ||
+    nav.standalone === true
+  );
+}
+
+export function PushEnable() {
+  const [status, setStatus] = useState<Status>("loading");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    if (typeof window === "undefined") return;
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+      if (isIos() && !isStandalone()) {
+        setStatus("ios-install");
+        return;
+      }
+      setStatus("unsupported");
+      return;
+    }
+    if (isIos() && !isStandalone()) {
+      setStatus("ios-install");
+      return;
+    }
+    if (Notification.permission === "denied") {
+      setStatus("denied");
+      return;
+    }
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = await reg?.pushManager.getSubscription();
+      setStatus(sub ? "on" : "off");
+    } catch {
+      setStatus("off");
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const enable = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+        setStatus(isIos() && !isStandalone() ? "ios-install" : "unsupported");
+        return;
+      }
+      const reg = await navigator.serviceWorker.register("/sw.js");
+      await navigator.serviceWorker.ready;
+
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") {
+        setStatus(perm === "denied" ? "denied" : "off");
+        setMessage("通知が許可されませんでした");
+        return;
+      }
+
+      const vapidRes = await fetch("/api/push/vapid", { cache: "no-store" });
+      if (!vapidRes.ok) throw new Error("VAPID");
+      const { publicKey } = (await vapidRes.json()) as { publicKey: string };
+
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey),
+      });
+
+      const save = await fetch("/api/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subscription: sub.toJSON() }),
+      });
+      if (!save.ok) throw new Error("subscribe");
+
+      setStatus("on");
+      setMessage("スマホ通知オン — デスクを閉じてもシグナルが届きます");
+    } catch {
+      setStatus("error");
+      setMessage("通知の設定に失敗しました。HTTPS と通知許可を確認してください");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const disable = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = await reg?.pushManager.getSubscription();
+      if (sub) {
+        await fetch("/api/push/unsubscribe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ endpoint: sub.endpoint }),
+        });
+        await sub.unsubscribe();
+      }
+      setStatus("off");
+      setMessage("スマホ通知をオフにしました");
+    } catch {
+      setMessage("オフにできませんでした");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="push" id="push-enable" aria-label="スマホ通知">
+      <div className="push__head">
+        <h2 className="push__title">スマホ通知</h2>
+        <span className={`push__pill push__pill--${status}`}>
+          {status === "on"
+            ? "オン"
+            : status === "loading"
+              ? "確認中"
+              : status === "ios-install"
+                ? "要ホーム追加"
+                : status === "denied"
+                  ? "拒否"
+                  : status === "unsupported"
+                    ? "非対応"
+                    : "オフ"}
+        </span>
+      </div>
+      <p className="push__lead">
+        サーバーが約1分ごとにシグナルを監視します。デスクを閉じていても、買い／売り（利確・損切付き）をプッシュします。
+      </p>
+
+      {status === "ios-install" && (
+        <p className="push__hint">
+          iPhone では Safari で「共有 → ホーム画面に追加」してから、追加したアイコンで開き、下のボタンで通知をオンにしてください（iOS 16.4+）。
+        </p>
+      )}
+      {status === "unsupported" && (
+        <p className="push__hint">
+          このブラウザは Web Push に対応していません。Android Chrome か、ホーム追加後の iOS Safari を使ってください。
+        </p>
+      )}
+      {status === "denied" && (
+        <p className="push__hint">
+          通知が拒否されています。端末のサイト設定から許可に変更してください。
+        </p>
+      )}
+
+      <div className="push__actions">
+        {status !== "on" && status !== "unsupported" && status !== "denied" && (
+          <button
+            type="button"
+            className="btn btn--primary"
+            disabled={busy || status === "ios-install" || status === "loading"}
+            onClick={() => void enable()}
+          >
+            {busy ? "設定中…" : "通知をオンにする"}
+          </button>
+        )}
+        {status === "on" && (
+          <button
+            type="button"
+            className="btn btn--ghost"
+            disabled={busy}
+            onClick={() => void disable()}
+          >
+            通知をオフ
+          </button>
+        )}
+      </div>
+      {message && <p className="push__flash">{message}</p>}
+    </section>
+  );
+}

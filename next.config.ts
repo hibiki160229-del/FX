@@ -1,7 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // web-push uses Node crypto; keep it out of the webpack graph
+  serverExternalPackages: ["web-push"],
 };
 
 export default nextConfig;

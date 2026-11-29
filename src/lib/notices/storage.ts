@@ -79,3 +79,36 @@ export function clearNotices(): SignalNotice[] {
 export function unreadCount(items: SignalNotice[]): number {
   return items.reduce((n, i) => n + (i.read ? 0 : 1), 0);
 }
+
+/** Merge server-watched signals into the local お知らせ feed. */
+export function mergeRemoteNotices(
+  local: SignalNotice[],
+  remote: Array<{
+    id: string;
+    side: "long" | "short";
+    labelJa: "買い" | "売り";
+    title: string;
+    entryPrice: number;
+    takeProfit: number;
+    stopLoss: number;
+    rewardR: number;
+    strength: number;
+    reasons: string[];
+    at: number;
+    receivedAt: number;
+  }>,
+): { items: SignalNotice[]; added: number } {
+  const map = new Map(local.map((n) => [n.id, n]));
+  let added = 0;
+  for (const r of remote) {
+    if (map.has(r.id)) continue;
+    map.set(r.id, { ...r, read: false });
+    added += 1;
+  }
+  if (added === 0) return { items: local, added: 0 };
+  const next = [...map.values()]
+    .sort((a, b) => b.receivedAt - a.receivedAt)
+    .slice(0, NOTICE_MAX_ITEMS);
+  saveNotices(next);
+  return { items: next, added };
+}
