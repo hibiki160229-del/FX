@@ -529,6 +529,71 @@ export function evaluateSignals(
     }
   }
 
+  const dbRule = getRule(ruleSet, "double_bottom_break");
+  if (dbRule?.enabled) {
+    const {
+      lookback,
+      minSeparation,
+      maxSeparation,
+      troughTolerancePct,
+      necklineBufferAtr,
+      atrPeriod,
+    } = dbRule.params;
+    if (i >= Math.max(lookback + 3, atrPeriod + 2)) {
+      const start = Math.max(1, i - lookback);
+      const lows: Array<{ idx: number; low: number }> = [];
+      for (let j = start; j < i; j++) {
+        const prevLow = bars[j - 1]?.low;
+        const curLow = bars[j].low;
+        const nextLow = bars[j + 1]?.low;
+        if (
+          prevLow != null &&
+          nextLow != null &&
+          curLow <= prevLow &&
+          curLow <= nextLow
+        ) {
+          lows.push({ idx: j, low: curLow });
+        }
+      }
+      if (lows.length >= 2) {
+        const atrSeries = atr(bars, atrPeriod);
+        const a = atrSeries[i];
+        const atrBuf = a != null ? a * necklineBufferAtr : 0;
+        const right = lows[lows.length - 1];
+        for (let k = lows.length - 2; k >= 0; k--) {
+          const left = lows[k];
+          const sep = right.idx - left.idx;
+          if (sep < minSeparation || sep > maxSeparation) continue;
+          const nearEq =
+            Math.abs(left.low - right.low) / Math.max(left.low, 1e-9) <=
+            troughTolerancePct;
+          if (!nearEq) continue;
+
+          let neckline = -Infinity;
+          for (let m = left.idx + 1; m < right.idx; m++) {
+            if (bars[m].high > neckline) neckline = bars[m].high;
+          }
+          if (!Number.isFinite(neckline)) continue;
+
+          const broke =
+            bars[i - 1].close <= neckline + atrBuf &&
+            close > neckline + atrBuf;
+          if (!broke) continue;
+
+          hints.push({
+            id: "double-bottom-break",
+            side: "long",
+            title: "ダブルボトム上抜け",
+            reason: `同程度の安値2点（間隔${sep}本）後、ネックラインを終値で上抜け。動画で学んだWボトム転換の自動検出です。`,
+            strength: 0.86,
+            at,
+          });
+          break;
+        }
+      }
+    }
+  }
+
   return hints.sort((a, b) => b.strength - a.strength);
 }
 

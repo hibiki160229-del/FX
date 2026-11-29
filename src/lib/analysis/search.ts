@@ -159,5 +159,26 @@ export function searchCandidates(): RuleCandidate[] {
     );
   }
 
+  for (const lookback of [36, 48, 64]) {
+    for (const minSeparation of [4, 6, 8]) {
+      for (const troughTolerancePct of [0.0012, 0.0018, 0.0025]) {
+        out.push(
+          cand(
+            "double_bottom_break",
+            {
+              lookback,
+              minSeparation,
+              maxSeparation: Math.round(lookback * 0.75),
+              troughTolerancePct,
+              necklineBufferAtr: 0.08,
+              atrPeriod: 14,
+            },
+            `探索 DB L${lookback} sep${minSeparation} tol${troughTolerancePct}`,
+          ),
+        );
+      }
+    }
+  }
+
   return dedupe(out);
 }
