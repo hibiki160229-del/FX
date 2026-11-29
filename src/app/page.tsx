@@ -36,8 +36,8 @@ export default async function Home() {
             <a className="btn btn--primary" href="#desk">
               デスクを開く
             </a>
-            <a className="btn btn--ghost" href="#entry-alerts">
-              エントリーを見る
+            <a className="btn btn--ghost" href="#notices">
+              お知らせへ
             </a>
           </div>
         </div>

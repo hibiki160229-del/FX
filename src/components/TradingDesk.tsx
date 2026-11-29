@@ -2,14 +2,24 @@
 
 import { AutoAnalysis } from "@/components/AutoAnalysis";
 import { CandlestickChart } from "@/components/CandlestickChart";
+import { CollapsibleSection } from "@/components/CollapsibleSection";
 import { EntryAlerts } from "@/components/EntryAlerts";
 import { IndicatorToggles } from "@/components/IndicatorToggles";
+import { NoticeFeed, noticeAsAlert } from "@/components/NoticeFeed";
 import { PaperTrading } from "@/components/PaperTrading";
 import { SignalHints } from "@/components/SignalHints";
 import { buildEntryAlerts, type EntryAlert } from "@/lib/alerts";
 import { loadSignalRuleSet } from "@/lib/analysis";
 import type { OhlcvPayload } from "@/lib/data/fetch-ohlcv";
 import type { LiveQuote, ProviderStatus } from "@/lib/providers/types";
+import {
+  clearNotices,
+  loadNotices,
+  markAllNoticesRead,
+  prependNotice,
+  unreadCount,
+  type SignalNotice,
+} from "@/lib/notices";
 import {
   applyTakeProfitStopLoss,
   openMarket,
@@ -97,12 +107,14 @@ export function TradingDesk({ initial }: Props) {
   const [now, setNow] = useState(() => Date.now());
   const [pollError, setPollError] = useState<string | null>(null);
   const [deskFlash, setDeskFlash] = useState<string | null>(null);
+  const [notices, setNotices] = useState<SignalNotice[]>([]);
   const inFlight = useRef(false);
   const autoCloseKey = useRef("");
 
   useEffect(() => {
     setPaper(loadPaperState());
     setRuleSet(loadSignalRuleSet());
+    setNotices(loadNotices());
   }, []);
 
   useEffect(() => {
@@ -188,6 +200,22 @@ export function TradingDesk({ initial }: Props) {
     },
     [paper, mark, commitPaper],
   );
+
+  const pushNotice = useCallback((alert: EntryAlert) => {
+    setNotices((prev) => {
+      const { items, added } = prependNotice(prev, alert);
+      return added ? items : prev;
+    });
+  }, []);
+
+  const tradeFromNotice = useCallback(
+    (notice: SignalNotice) => {
+      tradeFromAlert(noticeAsAlert(notice));
+    },
+    [tradeFromAlert],
+  );
+
+  const noticeUnread = unreadCount(notices);
 
   const refresh = useCallback(async (opts?: { silent?: boolean }) => {
     if (inFlight.current) return;
@@ -379,46 +407,25 @@ export function TradingDesk({ initial }: Props) {
             <span className="desk__live-dot" aria-hidden />
             {liveLabel}
           </span>
-          <span className="desk__updated">
-            最終更新 {formatUpdatedAt(updatedAt)}
-          </span>
-          <span
-            className={`desk__source ${payload.source === "sample" ? "is-sample" : ""} desk__source--${payload.source}`}
-          >
-            {ohlcvSourceLabel(payload.source)}
-            · {intervalJa}
-          </span>
-          {liveQuote && (
-            <span
-              className={`desk__source desk__source--live desk__source--${liveQuote.source}`}
-              title={feedNote}
-            >
-              {liveQuote.source === "oanda" ? "OANDA" : "Yahoo"}
-              {" · "}
-              bid {liveQuote.bid.toFixed(3)} / ask {liveQuote.ask.toFixed(3)}
-            </span>
-          )}
           {bias && (
             <span className={`desk__bias desk__bias--${bias.side}`}>
               {bias.side === "long" ? "買い優勢" : "売り優勢"}
             </span>
           )}
-          {entryAlerts[0] && (
-            <a
-              className={`desk__bias desk__bias--${entryAlerts[0].side}`}
-              href="#entry-alerts"
-            >
-              {entryAlerts[0].labelJa}タイミングあり
-            </a>
-          )}
+          <a className="desk__notice-link" href="#notices">
+            お知らせ
+            {noticeUnread > 0 ? (
+              <span className="desk__notice-badge">{noticeUnread}</span>
+            ) : null}
+          </a>
         </div>
         <button
           type="button"
-          className="btn btn--ghost"
+          className="btn btn--ghost btn--sm"
           onClick={() => void refresh()}
           disabled={loading}
         >
-          {loading ? "更新中…" : "データ更新"}
+          {loading ? "更新中…" : "更新"}
         </button>
       </header>
 
@@ -434,57 +441,94 @@ export function TradingDesk({ initial }: Props) {
         </p>
       )}
 
-      <p className="desk__freshness-note">
-        {feedNote} 価格はシグナルとエントリーに即反映。チャート足は約{" "}
-        {Math.round(DESK_POLL_MS / 1000)} 秒ごとに再取得（{intervalJa}）。
-        稼働ルール: {activeRules || "なし"}。
-      </p>
+      <EntryAlerts
+        alerts={entryAlerts}
+        onTrade={tradeFromAlert}
+        onAnnounce={pushNotice}
+      />
 
-      <EntryAlerts alerts={entryAlerts} onTrade={tradeFromAlert} />
-
-      <IndicatorToggles value={indicators} onChange={setIndicators} />
-
-      <div className="desk__chart-wrap desk__chart-wrap--hero">
-        <CandlestickChart bars={chartBars} indicators={indicators} />
+      <div className="desk__chart-block">
+        <div className="desk__chart-tools">
+          <IndicatorToggles value={indicators} onChange={setIndicators} />
+        </div>
+        <div className="desk__chart-wrap desk__chart-wrap--hero">
+          <CandlestickChart bars={chartBars} indicators={indicators} />
+        </div>
       </div>
 
-      <div className="desk__panels">
-        <section className="desk__panel">
-          <h2>ペーパー取引</h2>
-          <p className="desk__panel-lead">
-            仮想資金での成行売買。シグナルから発注すると利確・損切を建玉に保持し、到達で自動決済します。
-          </p>
-          {paper ? (
-            <PaperTrading
-              state={paper}
-              mark={mark}
-              bars={liveBars}
-              onChange={(next) => {
-                savePaperState(next);
-                setPaper(next);
-              }}
-            />
-          ) : (
-            <p className="paper__empty">口座を準備中…</p>
-          )}
-        </section>
+      <section className="desk__panel desk__panel--primary">
+        <h2>ペーパー取引</h2>
+        {paper ? (
+          <PaperTrading
+            state={paper}
+            mark={mark}
+            bars={liveBars}
+            onChange={(next) => {
+              savePaperState(next);
+              setPaper(next);
+            }}
+          />
+        ) : (
+          <p className="paper__empty">口座を準備中…</p>
+        )}
+      </section>
 
-        <section className="desk__panel">
-          <h2>シグナルヒント</h2>
-          <p className="desk__panel-lead">
-            BT通過ルール（H1: BB×2.5 · フェイクブレイクLB12 · RSI14）に基づく短文。自動発注はしません。
-          </p>
-          <SignalHints hints={hints} />
-        </section>
-      </div>
+      <NoticeFeed
+        items={notices}
+        unread={noticeUnread}
+        onMarkAllRead={() => setNotices(markAllNoticesRead(notices))}
+        onClear={() => setNotices(clearNotices())}
+        onTrade={tradeFromNotice}
+      />
 
-      <section id="auto-analysis" className="desk__panel desk__panel--wide desk__panel--secondary">
-        <h2>常時自動分析</h2>
+      <CollapsibleSection
+        id="desk-meta"
+        title="データ詳細"
+        summary={`${ohlcvSourceLabel(payload.source)} · ${intervalJa} · ${formatUpdatedAt(updatedAt)}`}
+        defaultOpen={false}
+        className="desk__fold"
+      >
+        <p className="desk__freshness-note">
+          {feedNote} チャート足は約 {Math.round(DESK_POLL_MS / 1000)}{" "}
+          秒ごとに再取得。稼働ルール: {activeRules || "なし"}。
+        </p>
+        {liveQuote && (
+          <p className="desk__meta-line">
+            {liveQuote.source === "oanda" ? "OANDA" : "Yahoo"} bid{" "}
+            {liveQuote.bid.toFixed(3)} / ask {liveQuote.ask.toFixed(3)}
+          </p>
+        )}
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        id="signal-hints"
+        title="シグナルヒント"
+        summary={
+          hints.length === 0
+            ? "発火なし"
+            : `${hints.length} 件（${hints[0]?.title ?? ""}）`
+        }
+        defaultOpen={false}
+        className="desk__fold"
+      >
         <p className="desk__panel-lead">
-          バックグラウンドで履歴を定期評価し、通過ルールをシグナルに載せ続けます。ワンショット実行は不要です。
+          BT通過ルールに基づく短文。自動発注はしません。
+        </p>
+        <SignalHints hints={hints} />
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        id="auto-analysis"
+        title="常時自動分析"
+        summary="バックグラウンド評価 · 手動不要"
+        defaultOpen={false}
+        className="desk__fold"
+      >
+        <p className="desk__panel-lead">
+          通過ルールをシグナルに載せ続けます。ワンショット実行は不要です。
         </p>
         <AutoAnalysis ruleSet={ruleSet} onRuleSetChange={setRuleSet} />
-      </section>
+      </CollapsibleSection>
     </div>
   );
 }

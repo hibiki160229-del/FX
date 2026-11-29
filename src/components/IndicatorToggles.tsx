@@ -13,24 +13,36 @@ const LABELS: { id: IndicatorId; label: string; hint: string }[] = [
 type Props = {
   value: IndicatorState;
   onChange: (next: IndicatorState) => void;
+  /** Hide per-chip hint text (default compact). */
+  compact?: boolean;
 };
 
-export function IndicatorToggles({ value, onChange }: Props) {
+export function IndicatorToggles({
+  value,
+  onChange,
+  compact = true,
+}: Props) {
   return (
-    <div className="indicator-row" role="group" aria-label="テクニカル指標">
+    <div
+      className={`indicator-row ${compact ? "indicator-row--compact" : ""}`}
+      role="group"
+      aria-label="テクニカル指標"
+    >
       {LABELS.map(({ id, label, hint }) => {
         const on = value[id];
         return (
           <button
             key={id}
             type="button"
-            className={`indicator-chip ${on ? "is-on" : ""}`}
+            className={`indicator-chip ${on ? "is-on" : ""} ${compact ? "indicator-chip--compact" : ""}`}
             aria-pressed={on}
             title={hint}
             onClick={() => onChange({ ...value, [id]: !on })}
           >
             <span className="indicator-chip__label">{label}</span>
-            <span className="indicator-chip__hint">{hint}</span>
+            {!compact && (
+              <span className="indicator-chip__hint">{hint}</span>
+            )}
           </button>
         );
       })}
