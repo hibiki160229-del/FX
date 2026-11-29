@@ -1,11 +1,15 @@
 "use client";
 
+import { CollapsibleSection } from "@/components/CollapsibleSection";
 import { levelsForPosition } from "@/lib/alerts";
 import {
+  closedWinRate,
   closePosition,
   equity,
   openMarket,
+  realizedPnl,
   unrealizedPnl,
+  type OpenMarketOpts,
 } from "@/lib/paper/broker";
 import { resetPaperState, savePaperState } from "@/lib/paper/storage";
 import type { OhlcvBar, PaperState } from "@/lib/types";
@@ -26,43 +30,68 @@ function yen(n: number) {
   }).format(n);
 }
 
+function formatAt(ms: number) {
+  try {
+    return new Intl.DateTimeFormat("ja-JP", {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(ms));
+  } catch {
+    return new Date(ms).toLocaleString("ja-JP");
+  }
+}
+
 export function PaperTrading({ state, mark, bars, onChange }: Props) {
   const [lots, setLots] = useState(1);
   const [flash, setFlash] = useState<string | null>(null);
   const upnl = unrealizedPnl(state.positions, mark);
+  const rpnl = realizedPnl(state.history);
   const eq = equity(state, mark);
+  const wr = closedWinRate(state.history);
 
   const commit = (next: PaperState, message?: string) => {
     savePaperState(next);
     onChange(next);
     if (message) {
       setFlash(message);
-      window.setTimeout(() => setFlash(null), 2200);
+      window.setTimeout(() => setFlash(null), 2800);
     }
   };
 
-  const trade = (side: "buy" | "sell") => {
-    const size = Math.max(0.1, Number(lots) || 0.1);
-    const next = openMarket(state, side, size, mark);
+  const trade = (
+    side: "buy" | "sell",
+    opts?: OpenMarketOpts & { lots?: number },
+  ) => {
+    const size = Math.max(0.1, Number(opts?.lots ?? lots) || 0.1);
+    const levels = levelsForPosition(side, mark, bars);
+    const next = openMarket(state, side, size, mark, {
+      takeProfit: opts?.takeProfit ?? levels.takeProfit,
+      stopLoss: opts?.stopLoss ?? levels.stopLoss,
+      note: opts?.note,
+    });
     if (next === state) {
       setFlash("注文を受け付けられませんでした（レートまたはロットを確認）");
       window.setTimeout(() => setFlash(null), 2200);
-      return;
+      return false;
     }
-    const levels = levelsForPosition(side, mark, bars);
+    const tp = opts?.takeProfit ?? levels.takeProfit;
+    const sl = opts?.stopLoss ?? levels.stopLoss;
     commit(
       next,
       side === "buy"
-        ? `成行買い ${size} lot @ ${mark.toFixed(3)}（参考 利確 ${levels.takeProfit.toFixed(3)} / 損切 ${levels.stopLoss.toFixed(3)}）`
-        : `成行売り ${size} lot @ ${mark.toFixed(3)}（参考 利確 ${levels.takeProfit.toFixed(3)} / 損切 ${levels.stopLoss.toFixed(3)}）`,
+        ? `成行買い ${size} lot @ ${mark.toFixed(3)}（利確 ${tp.toFixed(3)} / 損切 ${sl.toFixed(3)}）`
+        : `成行売り ${size} lot @ ${mark.toFixed(3)}（利確 ${tp.toFixed(3)} / 損切 ${sl.toFixed(3)}）`,
     );
+    return true;
   };
 
   return (
-    <div className="paper">
-      <div className="paper__stats">
+    <div className="paper" id="paper-trading">
+      <div className="paper__stats paper__stats--primary">
         <div>
-          <span className="paper__label">仮想残高</span>
+          <span className="paper__label">残高</span>
           <strong>{yen(state.balance)}</strong>
         </div>
         <div>
@@ -72,10 +101,6 @@ export function PaperTrading({ state, mark, bars, onChange }: Props) {
         <div>
           <span className="paper__label">含み損益</span>
           <strong className={upnl >= 0 ? "is-up" : "is-down"}>{yen(upnl)}</strong>
-        </div>
-        <div>
-          <span className="paper__label">参考レート</span>
-          <strong>{mark.toFixed(3)}</strong>
         </div>
       </div>
 
@@ -87,14 +112,16 @@ export function PaperTrading({ state, mark, bars, onChange }: Props) {
             min={0.1}
             step={0.1}
             value={lots}
-            onChange={(e) => setLots(Math.max(0.1, Number(e.target.value) || 0.1))}
+            onChange={(e) =>
+              setLots(Math.max(0.1, Number(e.target.value) || 0.1))
+            }
           />
         </label>
         <button
           type="button"
           className="btn btn--buy"
           data-testid="paper-buy"
-          onClick={() => trade("buy")}
+          onClick={() => trade("buy", { note: "手動・成行買い（仮想）" })}
         >
           成行買い
         </button>
@@ -102,115 +129,137 @@ export function PaperTrading({ state, mark, bars, onChange }: Props) {
           type="button"
           className="btn btn--sell"
           data-testid="paper-sell"
-          onClick={() => trade("sell")}
+          onClick={() => trade("sell", { note: "手動・成行売り（仮想）" })}
         >
           成行売り
         </button>
-        <button
-          type="button"
-          className="btn btn--ghost"
-          data-testid="paper-reset"
-          onClick={() => commit(resetPaperState(), "口座をリセットしました")}
-        >
-          リセット
-        </button>
       </div>
-      {flash && <p className="paper__flash" role="status">{flash}</p>}
+      {flash && (
+        <p className="paper__flash" role="status">
+          {flash}
+        </p>
+      )}
 
-      <div className="paper__cols">
-        <section>
-          <h3>建玉</h3>
-          {state.positions.length === 0 ? (
-            <p className="paper__empty">建玉はありません</p>
-          ) : (
-            <ul className="paper__list">
-              {state.positions.map((p) => {
-                const dir = p.side === "buy" ? 1 : -1;
-                const pnl =
-                  (mark - p.entryPrice) * dir * (p.lots * 100_000);
-                const levels = levelsForPosition(p.side, p.entryPrice, bars);
-                const hitTp =
-                  p.side === "buy"
-                    ? mark >= levels.takeProfit
-                    : mark <= levels.takeProfit;
-                const hitSl =
-                  p.side === "buy"
-                    ? mark <= levels.stopLoss
-                    : mark >= levels.stopLoss;
-                return (
-                  <li key={p.id}>
-                    <div className="paper__pos">
-                      <div>
-                        <strong>{p.side === "buy" ? "買" : "売"}</strong>{" "}
-                        {p.lots} lot @ {p.entryPrice.toFixed(3)}
-                        <span className={pnl >= 0 ? "is-up" : "is-down"}>
-                          {" "}
-                          {yen(pnl)}
-                        </span>
-                      </div>
-                      <p className="paper__tpsl">
-                        参考 利確{" "}
-                        <span className={hitTp ? "is-up" : undefined}>
-                          {levels.takeProfit.toFixed(3)}
-                        </span>
-                        {" / "}
-                        損切{" "}
-                        <span className={hitSl ? "is-down" : undefined}>
-                          {levels.stopLoss.toFixed(3)}
-                        </span>
-                        <span className="paper__tpsl-r">
-                          {" "}
-                          · {levels.rewardR}R
-                          {levels.method === "atr" ? " · ATR" : " · %"}
-                        </span>
-                        {hitTp && (
-                          <span className="paper__hint is-up"> 利確圏</span>
-                        )}
-                        {hitSl && !hitTp && (
-                          <span className="paper__hint is-down"> 損切圏</span>
-                        )}
-                      </p>
+      <section className="paper__positions">
+        <h3>建玉</h3>
+        {state.positions.length === 0 ? (
+          <p className="paper__empty">建玉はありません</p>
+        ) : (
+          <ul className="paper__list">
+            {state.positions.map((p) => {
+              const dir = p.side === "buy" ? 1 : -1;
+              const pnl = (mark - p.entryPrice) * dir * (p.lots * 100_000);
+              const fallback = levelsForPosition(p.side, p.entryPrice, bars);
+              const tp = p.takeProfit ?? fallback.takeProfit;
+              const sl = p.stopLoss ?? fallback.stopLoss;
+              const hitTp = p.side === "buy" ? mark >= tp : mark <= tp;
+              const hitSl = p.side === "buy" ? mark <= sl : mark >= sl;
+              return (
+                <li key={p.id}>
+                  <div className="paper__pos">
+                    <div>
+                      <strong>{p.side === "buy" ? "買" : "売"}</strong>{" "}
+                      {p.lots} lot @ {p.entryPrice.toFixed(3)}
+                      <span className={pnl >= 0 ? "is-up" : "is-down"}>
+                        {" "}
+                        {yen(pnl)}
+                      </span>
                     </div>
-                    <button
-                      type="button"
-                      className="btn btn--ghost btn--sm"
-                      data-testid="paper-close"
-                      onClick={() =>
-                        commit(
-                          closePosition(state, p.id, mark),
-                          `決済 @ ${mark.toFixed(3)}`,
-                        )
-                      }
-                    >
-                      決済
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
-
-        <section>
-          <h3>取引履歴</h3>
-          {state.history.length === 0 ? (
-            <p className="paper__empty">まだ取引がありません</p>
-          ) : (
-            <ul className="paper__list paper__list--log">
-              {state.history.slice(0, 12).map((t) => (
-                <li key={t.id}>
-                  <span>
-                    {t.note} {t.lots}lot @ {t.price.toFixed(3)}
-                  </span>
-                  <span className={t.pnl >= 0 ? "is-up" : "is-down"}>
-                    {t.pnl === 0 ? "—" : yen(t.pnl)}
-                  </span>
+                    <p className="paper__tpsl">
+                      利確{" "}
+                      <span className={hitTp ? "is-up" : undefined}>
+                        {tp.toFixed(3)}
+                      </span>
+                      {" / "}
+                      損切{" "}
+                      <span className={hitSl ? "is-down" : undefined}>
+                        {sl.toFixed(3)}
+                      </span>
+                      {hitTp && (
+                        <span className="paper__hint is-up"> 利確圏</span>
+                      )}
+                      {hitSl && !hitTp && (
+                        <span className="paper__hint is-down"> 損切圏</span>
+                      )}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    data-testid="paper-close"
+                    onClick={() =>
+                      commit(
+                        closePosition(state, p.id, mark),
+                        `決済 @ ${mark.toFixed(3)}`,
+                      )
+                    }
+                  >
+                    決済
+                  </button>
                 </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <CollapsibleSection
+        title="明細・履歴"
+        summary={`実現 ${yen(rpnl)} · 履歴 ${state.history.length} 件`}
+        defaultOpen={false}
+        className="paper__fold"
+      >
+        <div className="paper__stats paper__stats--secondary">
+          <div>
+            <span className="paper__label">実現損益</span>
+            <strong className={rpnl >= 0 ? "is-up" : "is-down"}>
+              {yen(rpnl)}
+            </strong>
+          </div>
+          <div>
+            <span className="paper__label">決済勝率</span>
+            <strong>
+              {wr.rate == null
+                ? "—"
+                : `${(wr.rate * 100).toFixed(0)}%（${wr.wins}勝/${wr.losses}敗）`}
+            </strong>
+          </div>
+          <div>
+            <span className="paper__label">参考レート</span>
+            <strong>{mark.toFixed(3)}</strong>
+          </div>
+        </div>
+
+        <div className="paper__actions paper__actions--secondary">
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            data-testid="paper-reset"
+            onClick={() => commit(resetPaperState(), "口座をリセットしました")}
+          >
+            口座リセット
+          </button>
+        </div>
+
+        <h3 className="paper__subhead">取引履歴</h3>
+        {state.history.length === 0 ? (
+          <p className="paper__empty">まだ取引がありません</p>
+        ) : (
+          <ul className="paper__list paper__list--log">
+            {state.history.slice(0, 16).map((t) => (
+              <li key={t.id}>
+                <span>
+                  <span className="paper__log-time">{formatAt(t.at)}</span>{" "}
+                  {t.note} {t.lots}lot @ {t.price.toFixed(3)}
+                </span>
+                <span className={t.pnl >= 0 ? "is-up" : "is-down"}>
+                  {t.pnl === 0 ? "—" : yen(t.pnl)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </CollapsibleSection>
     </div>
   );
 }

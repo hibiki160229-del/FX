@@ -9,17 +9,14 @@ import { useEffect, useRef, useState } from "react";
 
 type Props = {
   alerts: EntryAlert[];
+  /** Paper-trade from this alert (buy/sell + stored TP/SL). */
+  onTrade?: (alert: EntryAlert) => void;
+  /** Fired once per new announceable alert (toast + お知らせ). */
+  onAnnounce?: (alert: EntryAlert) => void;
 };
 
 function formatPx(n: number) {
   return n.toFixed(3);
-}
-
-function methodLabel(a: EntryAlert) {
-  if (a.method === "atr" && a.atr != null) {
-    return `ATR(${a.atr.toFixed(3)}) × 損切1.5 / 利確3`;
-  }
-  return "価格比（損切0.3% / 利確0.6%）";
 }
 
 function notifyBrowser(alert: EntryAlert) {
@@ -36,12 +33,18 @@ function notifyBrowser(alert: EntryAlert) {
   }
 }
 
-export function EntryAlerts({ alerts }: Props) {
+export function EntryAlerts({ alerts, onTrade, onAnnounce }: Props) {
   const [toast, setToast] = useState<EntryAlert | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [notifState, setNotifState] = useState<
     "unsupported" | "default" | "denied" | "granted"
   >("unsupported");
   const seenRef = useRef<Set<string>>(new Set());
+  const onAnnounceRef = useRef(onAnnounce);
+
+  useEffect(() => {
+    onAnnounceRef.current = onAnnounce;
+  }, [onAnnounce]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !("Notification" in window)) {
@@ -56,7 +59,6 @@ export function EntryAlerts({ alerts }: Props) {
     const primary = alerts[0];
     if (seenRef.current.has(primary.id)) return;
 
-    // Fingerprint + soft side cooldown to limit noise
     if (!shouldAnnounce(primary.id)) {
       seenRef.current.add(primary.id);
       return;
@@ -69,6 +71,7 @@ export function EntryAlerts({ alerts }: Props) {
     seenRef.current.add(primary.id);
     setToast(primary);
     notifyBrowser(primary);
+    onAnnounceRef.current?.(primary);
     const t = window.setTimeout(() => setToast(null), 7000);
     return () => window.clearTimeout(t);
   }, [alerts]);
@@ -82,6 +85,8 @@ export function EntryAlerts({ alerts }: Props) {
       setNotifState("denied");
     }
   };
+
+  const primary = alerts[0] ?? null;
 
   return (
     <div className="entry-alerts" id="entry-alerts">
@@ -107,78 +112,100 @@ export function EntryAlerts({ alerts }: Props) {
             利確 {formatPx(toast.takeProfit)} · 損切 {formatPx(toast.stopLoss)} ·{" "}
             {toast.rewardR}R
           </p>
+          <a className="entry-toast__link" href="#notices">
+            お知らせを見る
+          </a>
         </div>
       )}
 
       <div
         className={
-          alerts.length > 0
-            ? `entry-banner entry-banner--${alerts[0].side}`
-            : "entry-banner entry-banner--idle"
+          primary
+            ? `entry-banner entry-banner--compact entry-banner--${primary.side}`
+            : "entry-banner entry-banner--compact entry-banner--idle"
         }
         role="region"
-        aria-label="エントリーアラート"
+        aria-label="いまのシグナル"
       >
-        {alerts.length === 0 ? (
-          <div className="entry-banner__idle">
-            <span className="entry-banner__kicker">エントリー監視</span>
-            <p>
-              現在バーでは明確な買い／売りタイミングはありません。チャート更新のたびに再評価し、シグナルが揃うと利確・損切付きで表示します（同一内容の通知はクールダウンあり）。
-            </p>
+        {!primary ? (
+          <div className="entry-banner__idle entry-banner__idle--compact">
+            <span className="entry-banner__kicker">いまのシグナル</span>
+            <p>買い／売りタイミング待ち</p>
           </div>
         ) : (
-          alerts.map((a) => (
-            <article key={a.id} className="entry-banner__card">
-              <div className="entry-banner__top">
-                <span className={`entry-banner__side entry-banner__side--${a.side}`}>
-                  {a.labelJa}エントリー
-                </span>
-                <span className="entry-banner__strength">
-                  確度 {(a.strength * 100).toFixed(0)}%
-                </span>
+          <article className="entry-banner__card entry-banner__card--compact">
+            <div className="entry-banner__top">
+              <span
+                className={`entry-banner__side entry-banner__side--${primary.side}`}
+              >
+                {primary.labelJa}
+              </span>
+              <span className="entry-banner__strength">
+                {(primary.strength * 100).toFixed(0)}%
+              </span>
+            </div>
+            <h3 className="entry-banner__title">{primary.title}</h3>
+            <p className="entry-banner__levels-inline">
+              入 {formatPx(primary.entryPrice)}
+              {" · "}
+              利確 <span className="is-up">{formatPx(primary.takeProfit)}</span>
+              {" · "}
+              損切 <span className="is-down">{formatPx(primary.stopLoss)}</span>
+              {" · "}
+              {primary.rewardR}R
+            </p>
+            {onTrade && (
+              <div className="entry-banner__actions">
+                <button
+                  type="button"
+                  className={
+                    primary.side === "long" ? "btn btn--buy" : "btn btn--sell"
+                  }
+                  data-testid="alert-trade"
+                  onClick={() => onTrade(primary)}
+                >
+                  {primary.labelJa}でペーパー発注
+                </button>
+                <a className="btn btn--ghost btn--sm" href="#notices">
+                  お知らせへ
+                </a>
               </div>
-              <h3 className="entry-banner__title">{a.title}</h3>
-              <dl className="entry-banner__levels">
-                <div>
-                  <dt>エントリー</dt>
-                  <dd>{formatPx(a.entryPrice)}</dd>
-                </div>
-                <div>
-                  <dt>利確（TP）</dt>
-                  <dd className="is-up">{formatPx(a.takeProfit)}</dd>
-                </div>
-                <div>
-                  <dt>損切（SL）</dt>
-                  <dd className="is-down">{formatPx(a.stopLoss)}</dd>
-                </div>
-                <div>
-                  <dt>リスクリワード</dt>
-                  <dd>{a.rewardR}R</dd>
-                </div>
-              </dl>
-              <p className="entry-banner__method">{methodLabel(a)}</p>
-              <ul className="entry-banner__reasons">
-                {a.reasons.map((r) => (
-                  <li key={r.slice(0, 48)}>{r}</li>
-                ))}
-              </ul>
-            </article>
-          ))
-        )}
-
-        <div className="entry-banner__notif">
-          {notifState === "unsupported" ? (
-            <span>この環境ではブラウザ通知に対応していません。</span>
-          ) : notifState === "granted" ? (
-            <span>ブラウザ通知：オン（新規エントリー時）</span>
-          ) : notifState === "denied" ? (
-            <span>ブラウザ通知は拒否されています（設定から変更できます）。</span>
-          ) : (
-            <button type="button" className="btn btn--ghost btn--sm" onClick={requestNotif}>
-              ブラウザ通知を許可
+            )}
+            <button
+              type="button"
+              className="entry-banner__more"
+              aria-expanded={detailsOpen}
+              onClick={() => setDetailsOpen((v) => !v)}
+            >
+              {detailsOpen ? "詳細を隠す" : "理由・計算を見る"}
             </button>
-          )}
-        </div>
+            {detailsOpen && (
+              <div className="entry-banner__details">
+                <ul className="entry-banner__reasons">
+                  {primary.reasons.map((r) => (
+                    <li key={r.slice(0, 48)}>{r}</li>
+                  ))}
+                </ul>
+                {notifState === "unsupported" ? null : notifState ===
+                  "granted" ? (
+                  <p className="entry-banner__notif">ブラウザ通知：オン</p>
+                ) : notifState === "denied" ? (
+                  <p className="entry-banner__notif">
+                    ブラウザ通知は拒否されています
+                  </p>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    onClick={requestNotif}
+                  >
+                    ブラウザ通知を許可
+                  </button>
+                )}
+              </div>
+            )}
+          </article>
+        )}
       </div>
     </div>
   );
