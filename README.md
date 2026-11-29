@@ -97,6 +97,21 @@ npm run dev
 
 ブラウザで http://localhost:3000 を開く。
 
+## 休止防止（無料・GitHub Actions）
+
+Private の Cursor アプリはアイドルで休止しうるため、リポジトリの GitHub Actions（`.github/workflows/keepalive.yml`）が **5分ごと**に次を叩きます。
+
+- `POST /api/signals/tick` — シグナル監視＋プッシュ
+- `POST /api/analysis/tick` — 常時分析の keepalive
+
+### セットアップ（1回）
+
+1. [Cursor Dashboard → API Keys](https://cursor.com/dashboard?tab=integrations) で Personal API Key を作成
+2. GitHub リポジトリ **Settings → Secrets and variables → Actions** に `CURSOR_API_KEY` を追加
+3. Actions タブで `keepalive` を **Run workflow**（手動）して 200 を確認
+
+ヘッダ `x-cursor-app-token` で Private アプリにアクセスします（[Cursor Apps ドキュメント](https://cursor.com/docs/cloud-agent/apps)）。キーは Actions の Secret のみに置き、リポジトリやチャットに貼らないでください。
+
 ## スコープ外（v1）
 
 - ライブブローカー / 実資金 / 自動発注（ペーパーのみ）
