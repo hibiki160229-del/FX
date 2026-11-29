@@ -1,0 +1,56 @@
+# Wake the private Cursor app so the signal watcher does not sleep.
+# Requires repo secret CURSOR_API_KEY (Cursor Dashboard → API Keys).
+name: keepalive
+
+on:
+  schedule:
+    # Every 5 minutes (UTC). GitHub may delay a few minutes under load.
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: POST /api/signals/tick
+        env:
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          APP_URL: https://enmyaku.apps.grok.bot
+        run: |
+          set -euo pipefail
+          if [ -z "${CURSOR_API_KEY:-}" ]; then
+            echo "::error::Add repository secret CURSOR_API_KEY (Cursor Dashboard → API Keys)."
+            exit 1
+          fi
+          code=$(curl -sS -o /tmp/tick.json -w "%{http_code}" -X POST \
+            "${APP_URL}/api/signals/tick" \
+            -H "x-cursor-app-token: ${CURSOR_API_KEY}" \
+            -H "Content-Type: application/json" \
+            --max-time 60)
+          echo "HTTP ${code}"
+          head -c 500 /tmp/tick.json || true
+          echo
+          case "${code}" in
+            200|204) exit 0 ;;
+            *) exit 1 ;;
+          esac
+
+      - name: POST /api/analysis/tick
+        env:
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          APP_URL: https://enmyaku.apps.grok.bot
+        run: |
+          set -euo pipefail
+          code=$(curl -sS -o /tmp/analysis.json -w "%{http_code}" -X POST \
+            "${APP_URL}/api/analysis/tick" \
+            -H "x-cursor-app-token: ${CURSOR_API_KEY}" \
+            -H "Content-Type: application/json" \
+            --max-time 120)
+          echo "HTTP ${code}"
+          head -c 500 /tmp/analysis.json || true
+          echo
+          case "${code}" in
+            200|204) exit 0 ;;
+            *) exit 1 ;;
+          esac
