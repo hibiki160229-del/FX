@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Noto_Sans_JP, Shippori_Mincho } from "next/font/google";
 import "./globals.css";
 
@@ -20,6 +20,20 @@ export const metadata: Metadata = {
   title: "円脈 ENMYAKU — USD/JPY テクニカル分析＆ペーパー取引",
   description:
     "ドル円の準リアルタイムチャート、通過したテクニカルのエントリー／利確／損切、仮想取引。自動発注は対象外。",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    title: "円脈",
+    statusBarStyle: "black-translucent",
+  },
+  icons: {
+    icon: [{ url: "/icon-192.png", sizes: "192x192", type: "image/png" }],
+    apple: [{ url: "/icon-192.png", sizes: "192x192", type: "image/png" }],
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#0a5568",
 };
 
 export default function RootLayout({

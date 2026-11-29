@@ -3,6 +3,7 @@ export {
   clearNotices,
   loadNotices,
   markAllNoticesRead,
+  mergeRemoteNotices,
   prependNotice,
   saveNotices,
   unreadCount,

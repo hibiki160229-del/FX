@@ -36,8 +36,8 @@ export default async function Home() {
             <a className="btn btn--primary" href="#desk">
               デスクを開く
             </a>
-            <a className="btn btn--ghost" href="#pnl-tracker">
-              損益を見る
+            <a className="btn btn--ghost" href="#push-enable">
+              スマホ通知
             </a>
           </div>
         </div>

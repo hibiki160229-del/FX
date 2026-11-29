@@ -8,6 +8,7 @@ import { IndicatorToggles } from "@/components/IndicatorToggles";
 import { NoticeFeed, noticeAsAlert } from "@/components/NoticeFeed";
 import { PaperTrading } from "@/components/PaperTrading";
 import { PnlTracker } from "@/components/PnlTracker";
+import { PushEnable } from "@/components/PushEnable";
 import { SignalHints } from "@/components/SignalHints";
 import { buildEntryAlerts, type EntryAlert } from "@/lib/alerts";
 import { loadSignalRuleSet } from "@/lib/analysis";
@@ -17,6 +18,7 @@ import {
   clearNotices,
   loadNotices,
   markAllNoticesRead,
+  mergeRemoteNotices,
   prependNotice,
   unreadCount,
   type SignalNotice,
@@ -116,6 +118,35 @@ export function TradingDesk({ initial }: Props) {
     setPaper(loadPaperState());
     setRuleSet(loadSignalRuleSet());
     setNotices(loadNotices());
+  }, []);
+
+  // Pull server-watched signals (works even when this tab was closed) + keepalive tick.
+  useEffect(() => {
+    let cancelled = false;
+
+    const sync = async () => {
+      try {
+        await fetch("/api/signals/tick", { method: "POST" }).catch(() => null);
+        const res = await fetch("/api/signals/recent", { cache: "no-store" });
+        if (!res.ok || cancelled) return;
+        const json = (await res.json()) as {
+          notices: SignalNotice[];
+        };
+        setNotices((prev) => {
+          const { items, added } = mergeRemoteNotices(prev, json.notices ?? []);
+          return added > 0 ? items : prev;
+        });
+      } catch {
+        // ignore
+      }
+    };
+
+    void sync();
+    const id = window.setInterval(() => void sync(), 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
   }, []);
 
   useEffect(() => {
@@ -478,6 +509,8 @@ export function TradingDesk({ initial }: Props) {
       </section>
 
       <PnlTracker mark={mark} notices={notices} paper={paper} />
+
+      <PushEnable />
 
       <NoticeFeed
         items={notices}
