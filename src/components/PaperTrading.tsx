@@ -102,7 +102,15 @@ export function PaperTrading({ state, mark, bars, onChange }: Props) {
           <span className="paper__label">含み損益</span>
           <strong className={upnl >= 0 ? "is-up" : "is-down"}>{yen(upnl)}</strong>
         </div>
+        <div>
+          <span className="paper__label">実現損益</span>
+          <strong className={rpnl >= 0 ? "is-up" : "is-down"}>{yen(rpnl)}</strong>
+        </div>
       </div>
+      <p className="paper__pnl-link">
+        詳細な仮損益・含み・決済結果は{" "}
+        <a href="#pnl-tracker">損益パネル</a> で確認できます。
+      </p>
 
       <div className="paper__actions">
         <label className="paper__lots">
