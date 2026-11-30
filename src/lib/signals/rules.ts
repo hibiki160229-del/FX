@@ -6,6 +6,11 @@ import {
   type SignalRuleSet,
 } from "./definitions";
 
+export type EvaluateSignalsOptions = {
+  /** Tag hints with the OHLCV interval they were evaluated on. */
+  interval?: string;
+};
+
 /**
  * Pure rule-based signal engine.
  * Pass a serializable `SignalRuleSet` (params / enabled flags) so a later
@@ -14,6 +19,7 @@ import {
 export function evaluateSignals(
   bars: OhlcvBar[],
   ruleSet: SignalRuleSet = DEFAULT_RULE_SET,
+  opts: EvaluateSignalsOptions = {},
 ): SignalHint[] {
   if (bars.length < 40) return [];
 
@@ -22,6 +28,16 @@ export function evaluateSignals(
   const hints: SignalHint[] = [];
   const close = bars[i].close;
   const at = bars[i].time;
+  const interval = opts.interval;
+  const tag = (h: SignalHint): SignalHint =>
+    interval
+      ? {
+          ...h,
+          id: `${h.id}@${interval}`,
+          interval,
+          title: `${h.title}（${interval}）`,
+        }
+      : h;
 
   const maRule = getRule(ruleSet, "ma_cross");
   if (maRule?.enabled) {
@@ -659,7 +675,7 @@ export function evaluateSignals(
     }
   }
 
-  return hints.sort((a, b) => b.strength - a.strength);
+  return hints.map(tag).sort((a, b) => b.strength - a.strength);
 }
 
 /** Latest non-neutral bias for UI badge. */

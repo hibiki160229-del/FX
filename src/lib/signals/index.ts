@@ -8,4 +8,14 @@ export {
   type RuleParams,
   type SignalRuleSet,
 } from "./definitions";
-export { evaluateSignals, latestBias } from "./rules";
+export {
+  evaluateSignals,
+  latestBias,
+  type EvaluateSignalsOptions,
+} from "./rules";
+export {
+  collectMultiTfHints,
+  evaluateMultiTfSignals,
+  fetchSignalWatchBars,
+  type MultiTfBars,
+} from "./multi-tf";

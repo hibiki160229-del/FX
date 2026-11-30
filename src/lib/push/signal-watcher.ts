@@ -1,11 +1,8 @@
 import { buildEntryAlerts } from "@/lib/alerts";
-import { getAnalysisStore } from "@/lib/analysis/server-store";
-import { fetchUsdJpyOhlcv } from "@/lib/data/fetch-ohlcv";
 import {
-  DESK_OHLCV_INTERVAL,
-  DESK_OHLCV_RANGE,
-} from "@/lib/realtime/config";
-import { DEFAULT_RULE_SET, evaluateSignals } from "@/lib/signals";
+  collectMultiTfHints,
+  type MultiTfBars,
+} from "@/lib/signals";
 import { sendPushToAll } from "./send";
 import {
   canAnnounceServer,
@@ -30,45 +27,67 @@ function state() {
   return g.__enmyakuSignalWatcher;
 }
 
+function barsForHint(
+  series: MultiTfBars[],
+  interval: string | undefined,
+): MultiTfBars | undefined {
+  if (!interval) return series[0];
+  return series.find((s) => s.interval === interval) ?? series[0];
+}
+
 export async function tickSignalWatch(): Promise<{
   fired: number;
   pushed: number;
+  intervals: string[];
 }> {
-  const payload = await fetchUsdJpyOhlcv(
-    DESK_OHLCV_RANGE,
-    DESK_OHLCV_INTERVAL,
-  );
-  const bars = payload.bars;
-  if (bars.length < 30) return { fired: 0, pushed: 0 };
-
-  const ruleSet =
-    getAnalysisStore().activeRuleSet ?? structuredClone(DEFAULT_RULE_SET);
-  const hints = evaluateSignals(bars, ruleSet);
-  const mark = bars[bars.length - 1]?.close ?? 0;
-  const alerts = buildEntryAlerts(hints, bars, mark);
+  const { series, hints } = await collectMultiTfHints();
+  if (series.length === 0 || hints.length === 0) {
+    return { fired: 0, pushed: 0, intervals: [] };
+  }
 
   let fired = 0;
   let pushed = 0;
 
-  for (const alert of alerts) {
-    const sideKey = `side:${alert.side}`;
-    if (!canAnnounceServer(alert.id) || !canAnnounceServer(sideKey)) continue;
-    markAnnouncedServer(alert.id);
-    markAnnouncedServer(sideKey);
-
-    prependServerNotice(alert);
-    fired += 1;
-
-    const result = await sendPushToAll({
-      title: `円脈 — ${alert.labelJa}エントリー`,
-      body: `入 ${alert.entryPrice.toFixed(3)} / 利確 ${alert.takeProfit.toFixed(3)} / 損切 ${alert.stopLoss.toFixed(3)}（${alert.rewardR}R）`,
-      url: "/#notices",
-      tag: alert.id,
-    });
-    pushed += result.sent;
+  // Build entry alerts per TF so chart-confirm uses that TF's bars.
+  const byInterval = new Map<string, typeof hints>();
+  for (const h of hints) {
+    const key = h.interval ?? "unknown";
+    const list = byInterval.get(key) ?? [];
+    list.push(h);
+    byInterval.set(key, list);
   }
 
-  return { fired, pushed };
+  for (const [interval, tfHints] of byInterval) {
+    const pack = barsForHint(series, interval);
+    if (!pack || pack.bars.length < 30) continue;
+    const mark = pack.bars[pack.bars.length - 1]?.close ?? 0;
+    const alerts = buildEntryAlerts(tfHints, pack.bars, mark);
+
+    for (const alert of alerts) {
+      const sideKey = `side:${interval}:${alert.side}`;
+      const alertKey = `${interval}:${alert.id}`;
+      if (!canAnnounceServer(alertKey) || !canAnnounceServer(sideKey)) continue;
+      markAnnouncedServer(alertKey);
+      markAnnouncedServer(sideKey);
+
+      prependServerNotice(alert);
+      fired += 1;
+
+      const result = await sendPushToAll({
+        title: `円脈 — ${alert.labelJa}エントリー（${interval}）`,
+        body: `入 ${alert.entryPrice.toFixed(3)} / 利確 ${alert.takeProfit.toFixed(3)} / 損切 ${alert.stopLoss.toFixed(3)}（${alert.rewardR}R）`,
+        url: "/#notices",
+        tag: alertKey,
+      });
+      pushed += result.sent;
+    }
+  }
+
+  return {
+    fired,
+    pushed,
+    intervals: series.map((s) => s.interval),
+  };
 }
 
 export function startSignalWatcher() {

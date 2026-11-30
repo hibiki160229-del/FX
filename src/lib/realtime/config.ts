@@ -16,6 +16,23 @@ export const DESK_HIDDEN_POLL_MS = 120_000;
 export const DESK_OHLCV_RANGE = "5d";
 export const DESK_OHLCV_INTERVAL = "1m";
 
+/**
+ * Extra TFs for desk-core + HOLD pack signals (floors unchanged).
+ * Chart stays on DESK_OHLCV_INTERVAL; these fire the same desk rules more often.
+ */
+export const SIGNAL_WATCH_TFS: ReadonlyArray<{
+  interval: string;
+  range: string;
+}> = [
+  { interval: "5m", range: "5d" },
+  { interval: "15m", range: "60d" },
+  { interval: "30m", range: "60d" },
+  { interval: "1h", range: "60d" },
+];
+
+/** Client poll for /api/signals/multi (desk surfaces 5m/15m/30m/1h packs). */
+export const MULTI_TF_SIGNAL_POLL_MS = 60_000;
+
 /** Chart pane shows a recent window; signals still use the full poll payload. */
 export const DESK_CHART_MAX_BARS = 720; // ~12h of 1m
 

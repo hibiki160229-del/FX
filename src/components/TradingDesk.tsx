@@ -40,6 +40,7 @@ import {
   LIVE_FRESH_MS,
   LIVE_HIDDEN_POLL_MS,
   LIVE_POLL_MS,
+  MULTI_TF_SIGNAL_POLL_MS,
 } from "@/lib/realtime";
 import {
   DEFAULT_RULE_SET,
@@ -47,7 +48,7 @@ import {
   latestBias,
   type SignalRuleSet,
 } from "@/lib/signals";
-import type { IndicatorState, PaperState } from "@/lib/types";
+import type { IndicatorState, PaperState, SignalHint } from "@/lib/types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 const DEFAULT_INDICATORS: IndicatorState = {
@@ -111,6 +112,8 @@ export function TradingDesk({ initial }: Props) {
   const [pollError, setPollError] = useState<string | null>(null);
   const [deskFlash, setDeskFlash] = useState<string | null>(null);
   const [notices, setNotices] = useState<SignalNotice[]>([]);
+  const [multiTfHints, setMultiTfHints] = useState<SignalHint[]>([]);
+  const [multiTfAlerts, setMultiTfAlerts] = useState<EntryAlert[]>([]);
   const inFlight = useRef(false);
   const autoCloseKey = useRef("");
 
@@ -149,6 +152,39 @@ export function TradingDesk({ initial }: Props) {
     };
   }, []);
 
+  // Surface desk-core + HOLD packs on 5m/15m/30m/1h (floors unchanged).
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const pull = async () => {
+      try {
+        const res = await fetch("/api/signals/multi", { cache: "no-store" });
+        if (!res.ok || cancelled) return;
+        const json = (await res.json()) as {
+          ok?: boolean;
+          hints?: SignalHint[];
+          alerts?: EntryAlert[];
+        };
+        if (!json.ok || cancelled) return;
+        setMultiTfHints(json.hints ?? []);
+        setMultiTfAlerts(json.alerts ?? []);
+      } catch {
+        // ignore — chart 1m hints still work
+      } finally {
+        if (!cancelled) {
+          timer = setTimeout(pull, MULTI_TF_SIGNAL_POLL_MS);
+        }
+      }
+    };
+
+    void pull();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
+
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(id);
@@ -160,14 +196,39 @@ export function TradingDesk({ initial }: Props) {
   }, [payload.bars, liveQuote]);
 
   const mark = liveQuote?.mid ?? liveBars.at(-1)?.close ?? 0;
-  const hints = useMemo(
-    () => evaluateSignals(liveBars, ruleSet),
-    [liveBars, ruleSet],
+  const chartHints = useMemo(
+    () =>
+      evaluateSignals(liveBars, ruleSet, {
+        interval: payload.interval || DESK_OHLCV_INTERVAL,
+      }),
+    [liveBars, ruleSet, payload.interval],
   );
-  const entryAlerts = useMemo(
-    () => buildEntryAlerts(hints, liveBars, mark),
-    [hints, liveBars, mark],
+  const hints = useMemo(() => {
+    const seen = new Set(chartHints.map((h) => h.id));
+    const merged = [...chartHints];
+    for (const h of multiTfHints) {
+      if (!seen.has(h.id)) {
+        seen.add(h.id);
+        merged.push(h);
+      }
+    }
+    return merged.sort((a, b) => b.strength - a.strength);
+  }, [chartHints, multiTfHints]);
+  const chartEntryAlerts = useMemo(
+    () => buildEntryAlerts(chartHints, liveBars, mark),
+    [chartHints, liveBars, mark],
   );
+  const entryAlerts = useMemo(() => {
+    const seen = new Set(chartEntryAlerts.map((a) => a.id));
+    const merged = [...chartEntryAlerts];
+    for (const a of multiTfAlerts) {
+      if (!seen.has(a.id)) {
+        seen.add(a.id);
+        merged.push(a);
+      }
+    }
+    return merged;
+  }, [chartEntryAlerts, multiTfAlerts]);
   const bias = latestBias(hints);
   const chartBars = useMemo(() => {
     if (liveBars.length <= DESK_CHART_MAX_BARS) return liveBars;

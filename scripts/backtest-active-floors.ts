@@ -208,7 +208,7 @@ async function main() {
   const outDir =
     "/cursor/stores/bc-b99bd4a7-78ba-47d8-af65-455fa72ffa8c/internal/yt-backtests";
   mkdirSync(outDir, { recursive: true });
-  const path = `${outDir}/pass16-twelve-data-1m.json`;
+  const path = `${outDir}/multi-tf-hold-active-floors-20261130.json`;
   writeFileSync(path, JSON.stringify(summary, null, 2));
   console.log(JSON.stringify({ ...summary, out: path }, null, 2));
 }
