@@ -23,6 +23,9 @@ export function SignalHints({ hints }: Props) {
             <span className="signal-item__side">
               {h.side === "long" ? "ロングヒント" : "ショートヒント"}
             </span>
+            {h.interval ? (
+              <span className="signal-item__tf">{h.interval}</span>
+            ) : null}
             <span className="signal-item__strength">
               強度 {(h.strength * 100).toFixed(0)}%
             </span>

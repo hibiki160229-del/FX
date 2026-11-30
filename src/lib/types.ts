@@ -20,6 +20,8 @@ export type SignalHint = {
   reason: string;
   strength: number; // 0..1
   at: number; // unix seconds of the bar that triggered
+  /** Yahoo/OANDA interval this hint was evaluated on (e.g. 5m, 15m, 1h). */
+  interval?: string;
 };
 
 export type TradeSide = "buy" | "sell";
