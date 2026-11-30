@@ -11,6 +11,7 @@ import {
   unrealizedPnl,
   type OpenMarketOpts,
 } from "@/lib/paper/broker";
+import { zoneAwarePnl } from "@/lib/paper/pnl";
 import { resetPaperState, savePaperState } from "@/lib/paper/storage";
 import type { OhlcvBar, PaperState } from "@/lib/types";
 import { useState } from "react";
@@ -50,6 +51,12 @@ export function PaperTrading({ state, mark, bars, onChange }: Props) {
   const rpnl = realizedPnl(state.history);
   const eq = equity(state, mark);
   const wr = closedWinRate(state.history);
+  const frozenOpen = state.positions.filter((p) => {
+    const tp = p.takeProfit;
+    const sl = p.stopLoss;
+    if (tp == null && sl == null) return false;
+    return zoneAwarePnl(p.side, p.entryPrice, mark, p.lots, tp, sl).frozen;
+  }).length;
 
   const commit = (next: PaperState, message?: string) => {
     savePaperState(next);
@@ -99,7 +106,10 @@ export function PaperTrading({ state, mark, bars, onChange }: Props) {
           <strong>{yen(eq)}</strong>
         </div>
         <div>
-          <span className="paper__label">含み損益</span>
+          <span className="paper__label">
+            含み損益
+            {frozenOpen > 0 ? "（圏内固定あり）" : ""}
+          </span>
           <strong className={upnl >= 0 ? "is-up" : "is-down"}>{yen(upnl)}</strong>
         </div>
         <div>
@@ -163,18 +173,33 @@ export function PaperTrading({ state, mark, bars, onChange }: Props) {
         ) : (
           <ul className="paper__tickets">
             {state.positions.map((p, idx) => {
-              const dir = p.side === "buy" ? 1 : -1;
-              const pnl = (mark - p.entryPrice) * dir * (p.lots * 100_000);
               const fallback = levelsForPosition(p.side, p.entryPrice, bars);
               const tp = p.takeProfit ?? fallback.takeProfit;
               const sl = p.stopLoss ?? fallback.stopLoss;
-              const hitTp = p.side === "buy" ? mark >= tp : mark <= tp;
-              const hitSl = p.side === "buy" ? mark <= sl : mark >= sl;
-              const move = (mark - p.entryPrice) * dir;
+              // Freeze only on stored TP/SL (same as auto-exit); fallback is display-only.
+              const z = zoneAwarePnl(
+                p.side,
+                p.entryPrice,
+                mark,
+                p.lots,
+                p.takeProfit,
+                p.stopLoss,
+              );
+              const { pnl, move, zone, frozen, valuedAt } = z;
+              const closeMark = frozen ? valuedAt : mark;
+              const showTpHit = frozen
+                ? zone === "tp"
+                : p.side === "buy"
+                  ? mark >= tp
+                  : mark <= tp;
+              const showSlHit = frozen
+                ? zone === "sl"
+                : !showTpHit &&
+                  (p.side === "buy" ? mark <= sl : mark >= sl);
               return (
                 <li
                   key={p.id}
-                  className={`paper__ticket paper__ticket--${p.side === "buy" ? "long" : "short"}`}
+                  className={`paper__ticket paper__ticket--${p.side === "buy" ? "long" : "short"}${frozen ? " paper__ticket--frozen" : ""}`}
                 >
                   <div className="paper__ticket-head">
                     <span className="paper__ticket-idx">#{idx + 1}</span>
@@ -197,8 +222,16 @@ export function PaperTrading({ state, mark, bars, onChange }: Props) {
                       <dd>{p.entryPrice.toFixed(3)}</dd>
                     </div>
                     <div>
-                      <dt>現在</dt>
-                      <dd>{mark.toFixed(3)}</dd>
+                      <dt>{frozen ? "評価" : "現在"}</dt>
+                      <dd>
+                        {frozen ? valuedAt.toFixed(3) : mark.toFixed(3)}
+                        {frozen ? (
+                          <span className="paper__eval-live">
+                            {" "}
+                            （相場 {mark.toFixed(3)}）
+                          </span>
+                        ) : null}
+                      </dd>
                     </div>
                     <div>
                       <dt>値幅</dt>
@@ -208,37 +241,52 @@ export function PaperTrading({ state, mark, bars, onChange }: Props) {
                       </dd>
                     </div>
                     <div>
-                      <dt>この建玉の損益</dt>
-                      <dd className={pnl >= 0 ? "is-up" : "is-down"}>
+                      <dt>{frozen ? "固定損益" : "この建玉の損益"}</dt>
+                      <dd
+                        className={`${pnl >= 0 ? "is-up" : "is-down"}${frozen ? " paper__pnl-frozen" : ""}`}
+                      >
                         {yen(pnl)}
                       </dd>
                     </div>
                   </dl>
                   <p className="paper__tpsl">
                     利確{" "}
-                    <span className={hitTp ? "is-up" : undefined}>
+                    <span className={showTpHit ? "is-up" : undefined}>
                       {tp.toFixed(3)}
                     </span>
                     {" / "}
                     損切{" "}
-                    <span className={hitSl ? "is-down" : undefined}>
+                    <span className={showSlHit ? "is-down" : undefined}>
                       {sl.toFixed(3)}
                     </span>
-                    {hitTp && (
-                      <span className="paper__hint is-up"> 利確圏</span>
+                    {showTpHit && (
+                      <span className="paper__hint is-up">
+                        {frozen ? " 利確圏・固定" : " 利確圏"}
+                      </span>
                     )}
-                    {hitSl && !hitTp && (
-                      <span className="paper__hint is-down"> 損切圏</span>
+                    {showSlHit && (
+                      <span className="paper__hint is-down">
+                        {frozen ? " 損切圏・固定" : " 損切圏"}
+                      </span>
                     )}
                   </p>
+                  {frozen ? (
+                    <p className="paper__freeze-note" role="status">
+                      {zone === "tp" ? "利確圏" : "損切圏"}ヒット · この建玉は{" "}
+                      <strong className={pnl >= 0 ? "is-up" : "is-down"}>
+                        {yen(pnl)}
+                      </strong>
+                      で固定
+                    </p>
+                  ) : null}
                   <button
                     type="button"
                     className="btn btn--ghost btn--sm"
                     data-testid="paper-close"
                     onClick={() =>
                       commit(
-                        closePosition(state, p.id, mark),
-                        `建玉 #${idx + 1} 決済 @ ${mark.toFixed(3)}（${yen(pnl)}）`,
+                        closePosition(state, p.id, closeMark),
+                        `建玉 #${idx + 1} 決済 @ ${closeMark.toFixed(3)}（${yen(pnl)}）`,
                       )
                     }
                   >
