@@ -38,7 +38,8 @@ export function unrealizedPnl(positions: Position[], mark: number): number {
     );
     const dir = p.side === "buy" ? 1 : -1;
     const pipMove = (valuedAt - p.entryPrice) * dir;
-    return sum + pipMove * (p.lots * LOT_JPY_NOTIONAL);
+    const pnl = pipMove * (p.lots * LOT_JPY_NOTIONAL);
+    return sum + (pnl === 0 ? 0 : pnl);
   }, 0);
 }
 
@@ -121,7 +122,8 @@ export function closePosition(
   if (!pos || !Number.isFinite(mark)) return state;
 
   const dir = pos.side === "buy" ? 1 : -1;
-  const pnl = (mark - pos.entryPrice) * dir * (pos.lots * LOT_JPY_NOTIONAL);
+  const rawPnl = (mark - pos.entryPrice) * dir * (pos.lots * LOT_JPY_NOTIONAL);
+  const pnl = rawPnl === 0 ? 0 : rawPnl;
 
   const closeSide: TradeSide = pos.side === "buy" ? "sell" : "buy";
   const entry: TradeLogEntry = {

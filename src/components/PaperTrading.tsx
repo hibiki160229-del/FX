@@ -25,11 +25,12 @@ type Props = {
 
 function yen(n: number) {
   if (!Number.isFinite(n)) return "—";
+  const v = Math.round(n);
   return new Intl.NumberFormat("ja-JP", {
     style: "currency",
     currency: "JPY",
     maximumFractionDigits: 0,
-  }).format(n);
+  }).format(v === 0 ? 0 : v);
 }
 
 function formatAt(ms: number) {
