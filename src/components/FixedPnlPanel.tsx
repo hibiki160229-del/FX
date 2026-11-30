@@ -1,17 +1,17 @@
 "use client";
 
-import type { SignalNotice } from "@/lib/notices";
+import {
+  FIXED_PNL_FROM_MS,
+  isOnOrAfterNoticeCutoff,
+  type SignalNotice,
+} from "@/lib/notices";
 import { isUsableMark, zoneAwarePnl, type LevelZone } from "@/lib/paper/pnl";
 import type { PaperState } from "@/lib/types";
 import { useMemo } from "react";
 
 const REF_LOTS = 1;
 
-/**
- * Fixed-PnL list starts at 2026-11-30 00:00 Asia/Tokyo
- * (= 2026-11-29T15:00:00.000Z). Earlier days are hidden from this panel.
- */
-export const FIXED_PNL_FROM_MS = Date.parse("2026-11-30T00:00:00+09:00");
+export { FIXED_PNL_FROM_MS };
 
 type Props = {
   mark: number;
@@ -58,10 +58,11 @@ type FixedItem = {
   kind: "signal" | "position";
 };
 
-function isOnOrAfterCutoff(whenMs: number) {
-  return Number.isFinite(whenMs) && whenMs >= FIXED_PNL_FROM_MS;
-}
-
+/**
+ * Always mounts the 固定仮損益 shell under お知らせ.
+ * Rows/totals use 2026-11-30 00:00 Asia/Tokyo inclusive; empty lists
+ * still show summary + empty copy (never hide the whole block).
+ */
 export function FixedPnlPanel({ mark, notices, paper }: Props) {
   const markOk = isUsableMark(mark);
   const positions = useMemo(() => paper?.positions ?? [], [paper]);
@@ -71,7 +72,7 @@ export function FixedPnlPanel({ mark, notices, paper }: Props) {
 
     if (markOk) {
       for (const n of notices) {
-        if (!isOnOrAfterCutoff(n.receivedAt)) continue;
+        if (!isOnOrAfterNoticeCutoff(n.receivedAt)) continue;
         const z = zoneAwarePnl(
           n.side,
           n.entryPrice,
@@ -92,7 +93,7 @@ export function FixedPnlPanel({ mark, notices, paper }: Props) {
       }
 
       positions.forEach((p, idx) => {
-        if (!isOnOrAfterCutoff(p.openedAt)) return;
+        if (!isOnOrAfterNoticeCutoff(p.openedAt)) return;
         const row = zoneAwarePnl(
           p.side,
           p.entryPrice,
@@ -136,7 +137,7 @@ export function FixedPnlPanel({ mark, notices, paper }: Props) {
       </header>
       <p className="pnl__card-lead">
         利確圏・損切圏ヒットで円建て固定したペーパー評価の一覧です（これ以上の値動きは反映しません）。
-        2026年11月30日（Asia/Tokyo）以降のシグナル・建玉のみ表示します。
+        2026年11月30日（Asia/Tokyo）以降のシグナル・建玉のみ表示します（11/29以前は非表示）。
       </p>
 
       <div className="pnl__fixed-summary" role="group" aria-label="固定仮損益サマリー">

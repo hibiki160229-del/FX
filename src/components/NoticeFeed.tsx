@@ -1,7 +1,10 @@
 "use client";
 
 import type { EntryAlert } from "@/lib/alerts";
-import type { SignalNotice } from "@/lib/notices";
+import {
+  filterNoticesFromCutoff,
+  type SignalNotice,
+} from "@/lib/notices";
 import { useMemo } from "react";
 
 type Props = {
@@ -23,9 +26,10 @@ function formatWhen(ms: number) {
       day: "numeric",
       hour: "2-digit",
       minute: "2-digit",
+      timeZone: "Asia/Tokyo",
     }).format(new Date(ms));
   } catch {
-    return new Date(ms).toLocaleString("ja-JP");
+    return new Date(ms).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" });
   }
 }
 
@@ -50,6 +54,11 @@ export function noticeAsAlert(n: SignalNotice): EntryAlert {
   };
 }
 
+/**
+ * Always mounts the お知らせ shell. List rows are filtered to
+ * 2026-11-30 00:00 Asia/Tokyo onward; empty filtered lists still show
+ * the section + empty state (never hide the whole block).
+ */
 export function NoticeFeed({
   items,
   unread,
@@ -57,7 +66,10 @@ export function NoticeFeed({
   onClear,
   onTrade,
 }: Props) {
-  const list = useMemo(() => items.slice(0, 24), [items]);
+  const list = useMemo(
+    () => filterNoticesFromCutoff(items).slice(0, 24),
+    [items],
+  );
 
   return (
     <section className="notices" id="notices" aria-label="お知らせ">
@@ -94,10 +106,15 @@ export function NoticeFeed({
 
       <p className="notices__lead">
         買い・売りシグナル（エントリー／利確／損切）が届くたびにここに残ります。
+        2026年11月30日（Asia/Tokyo）以降のみ表示します。
       </p>
 
       {list.length === 0 ? (
-        <p className="notices__empty">まだお知らせはありません</p>
+        <p className="notices__empty">
+          {items.length > 0
+            ? "11/30以降のお知らせはまだありません"
+            : "まだお知らせはありません"}
+        </p>
       ) : (
         <ul className="notices__list">
           {list.map((n) => (
@@ -109,7 +126,10 @@ export function NoticeFeed({
                 <span className={`notices__side notices__side--${n.side}`}>
                   {n.labelJa}
                 </span>
-                <time className="notices__when" dateTime={new Date(n.receivedAt).toISOString()}>
+                <time
+                  className="notices__when"
+                  dateTime={new Date(n.receivedAt).toISOString()}
+                >
                   {formatWhen(n.receivedAt)}
                 </time>
               </div>

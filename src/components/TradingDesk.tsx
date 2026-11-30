@@ -17,6 +17,7 @@ import type { OhlcvPayload } from "@/lib/data/fetch-ohlcv";
 import type { LiveQuote, ProviderStatus } from "@/lib/providers/types";
 import {
   clearNotices,
+  filterNoticesFromCutoff,
   loadNotices,
   markAllNoticesRead,
   mergeRemoteNotices,
@@ -316,7 +317,12 @@ export function TradingDesk({ initial }: Props) {
     [tradeFromAlert],
   );
 
-  const noticeUnread = unreadCount(notices);
+  // Badge / feed use 11/30 Tokyo+ only; raw `notices` stays for merge/storage.
+  const feedNotices = useMemo(
+    () => filterNoticesFromCutoff(notices),
+    [notices],
+  );
+  const noticeUnread = unreadCount(feedNotices);
 
   const refresh = useCallback(async (opts?: { silent?: boolean }) => {
     if (inFlight.current) return;
@@ -582,19 +588,26 @@ export function TradingDesk({ initial }: Props) {
         )}
       </section>
 
-      <PnlTracker mark={mark} notices={notices} paper={paper} />
+      {/*
+        Always mount お知らせ → 固定仮損益 as one visible stack (empty states
+        stay on screen; never hide the block when the 11/30+ filter is empty).
+        Placed above 損益 so the pair is not buried under push / foldouts.
+      */}
+      <div className="desk__notices-stack">
+        <NoticeFeed
+          items={notices}
+          unread={noticeUnread}
+          onMarkAllRead={() => setNotices(markAllNoticesRead(notices))}
+          onClear={() => setNotices(clearNotices())}
+          onTrade={tradeFromNotice}
+        />
+
+        <FixedPnlPanel mark={mark} notices={notices} paper={paper} />
+      </div>
+
+      <PnlTracker mark={mark} notices={feedNotices} paper={paper} />
 
       <PushEnable />
-
-      <NoticeFeed
-        items={notices}
-        unread={noticeUnread}
-        onMarkAllRead={() => setNotices(markAllNoticesRead(notices))}
-        onClear={() => setNotices(clearNotices())}
-        onTrade={tradeFromNotice}
-      />
-
-      <FixedPnlPanel mark={mark} notices={notices} paper={paper} />
 
       <CollapsibleSection
         id="desk-meta"
