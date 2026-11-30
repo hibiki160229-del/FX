@@ -3,6 +3,7 @@ import { LOT_JPY_NOTIONAL } from "./broker";
 import type { TradeSide } from "@/lib/types";
 import {
   effectiveMarkForPnl,
+  isUsableMark,
   levelZone,
   type FrozenMark,
   type LevelZone,
@@ -10,7 +11,7 @@ import {
 
 export type PnlSide = EntrySide | TradeSide;
 
-export { effectiveMarkForPnl, levelZone };
+export { effectiveMarkForPnl, isUsableMark, levelZone };
 export type { FrozenMark, LevelZone };
 
 function direction(side: PnlSide): 1 | -1 {

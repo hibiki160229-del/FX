@@ -1,4 +1,4 @@
-import { effectiveMarkForPnl } from "@/lib/paper/zones";
+import { effectiveMarkForPnl, isUsableMark } from "@/lib/paper/zones";
 import type { PaperState, Position, TradeLogEntry, TradeSide } from "@/lib/types";
 
 export const INITIAL_BALANCE = 1_000_000; // JPY virtual
@@ -28,6 +28,7 @@ function uid(prefix: string) {
  * Inside 利確圏 / 損切圏, each ticket is valued at its TP/SL (frozen).
  */
 export function unrealizedPnl(positions: Position[], mark: number): number {
+  if (!isUsableMark(mark)) return 0;
   return positions.reduce((sum, p) => {
     const { mark: valuedAt } = effectiveMarkForPnl(
       p.side,
@@ -150,7 +151,8 @@ export function applyTakeProfitStopLoss(
   state: PaperState,
   mark: number,
 ): { state: PaperState; closed: { id: string; reason: "tp" | "sl"; pnl: number }[] } {
-  if (!Number.isFinite(mark) || state.positions.length === 0) {
+  // mark<=0 (loading / failed quote) must not auto-close — false SL/TP on WEB.
+  if (!isUsableMark(mark) || state.positions.length === 0) {
     return { state, closed: [] };
   }
 
