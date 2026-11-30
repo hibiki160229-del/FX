@@ -5,6 +5,7 @@ import { CandlestickChart } from "@/components/CandlestickChart";
 import { CollapsibleSection } from "@/components/CollapsibleSection";
 import { EntryAlerts } from "@/components/EntryAlerts";
 import { IndicatorToggles } from "@/components/IndicatorToggles";
+import { FixedPnlPanel } from "@/components/FixedPnlPanel";
 import { NoticeFeed, noticeAsAlert } from "@/components/NoticeFeed";
 import { PaperTrading } from "@/components/PaperTrading";
 import { PnlTracker } from "@/components/PnlTracker";
@@ -523,6 +524,9 @@ export function TradingDesk({ initial }: Props) {
               <span className="desk__notice-badge">{noticeUnread}</span>
             ) : null}
           </a>
+          <a className="desk__notice-link" href="#fixed-pnl">
+            固定仮損益
+          </a>
         </div>
         <button
           type="button"
@@ -589,6 +593,8 @@ export function TradingDesk({ initial }: Props) {
         onClear={() => setNotices(clearNotices())}
         onTrade={tradeFromNotice}
       />
+
+      <FixedPnlPanel mark={mark} notices={notices} paper={paper} />
 
       <CollapsibleSection
         id="desk-meta"
