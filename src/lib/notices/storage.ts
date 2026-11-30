@@ -18,7 +18,15 @@ export function loadNotices(): SignalNotice[] {
           n &&
           typeof n.id === "string" &&
           (n.side === "long" || n.side === "short") &&
-          typeof n.receivedAt === "number",
+          typeof n.receivedAt === "number" &&
+          typeof n.entryPrice === "number" &&
+          Number.isFinite(n.entryPrice) &&
+          n.entryPrice > 0 &&
+          typeof n.takeProfit === "number" &&
+          Number.isFinite(n.takeProfit) &&
+          typeof n.stopLoss === "number" &&
+          Number.isFinite(n.stopLoss) &&
+          typeof n.title === "string",
       )
       .slice(0, NOTICE_MAX_ITEMS);
   } catch {

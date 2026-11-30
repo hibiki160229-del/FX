@@ -256,10 +256,13 @@ export function TradingDesk({ initial }: Props) {
     }
   }, []);
 
-  // Auto TP/SL close against live mark (usable mark only).
+  // Auto TP/SL only against a live quote mid — never the SSR/OHLCV last
+  // close alone (WEB refresh can be past TP/SL while the true mid is not).
+  const liveMid =
+    liveQuote && isUsableMark(liveQuote.mid) ? liveQuote.mid : null;
   useEffect(() => {
-    if (!paper || !isUsableMark(mark) || paper.positions.length === 0) return;
-    const { state: next, closed } = applyTakeProfitStopLoss(paper, mark);
+    if (!paper || liveMid == null || paper.positions.length === 0) return;
+    const { state: next, closed } = applyTakeProfitStopLoss(paper, liveMid);
     if (closed.length === 0) return;
     const key = closed.map((c) => `${c.id}:${c.reason}`).join("|");
     if (key === autoCloseKey.current) return;
@@ -272,7 +275,7 @@ export function TradingDesk({ initial }: Props) {
       )
       .join(" · ");
     commitPaper(next, msg);
-  }, [paper, mark, commitPaper]);
+  }, [paper, liveMid, commitPaper]);
 
   const tradeFromAlert = useCallback(
     (alert: EntryAlert) => {
