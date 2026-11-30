@@ -83,8 +83,8 @@ export function PnlTracker({ mark, notices, paper }: Props) {
     () => signalRows.filter((r) => !r.frozen),
     [signalRows],
   );
-  const frozenSignalRows = useMemo(
-    () => signalRows.filter((r) => r.frozen),
+  const frozenSignalCount = useMemo(
+    () => signalRows.filter((r) => r.frozen).length,
     [signalRows],
   );
 
@@ -113,51 +113,6 @@ export function PnlTracker({ mark, notices, paper }: Props) {
   const anyFrozen = positionRows.some((r) => r.frozen);
   const frozenCount = positionRows.filter((r) => r.frozen).length;
 
-  /** Fixed paper overview: signal band-frozen rows + open tickets in band. */
-  const fixedOverview = useMemo(() => {
-    const items: {
-      key: string;
-      title: string;
-      when: number;
-      zone: LevelZone;
-      pnl: number;
-      kind: "signal" | "position";
-    }[] = [];
-
-    for (const r of frozenSignalRows) {
-      items.push({
-        key: `sig:${r.n.id}:${r.n.receivedAt}`,
-        title: r.n.title,
-        when: r.n.receivedAt,
-        zone: r.zone,
-        pnl: r.pnl,
-        kind: "signal",
-      });
-    }
-
-    positions.forEach((p, idx) => {
-      const row = positionRows[idx];
-      if (!row?.frozen) return;
-      items.push({
-        key: `pos:${p.id}`,
-        title: p.note?.trim() || `建玉 #${idx + 1}`,
-        when: p.openedAt,
-        zone: row.zone,
-        pnl: row.pnl,
-        kind: "position",
-      });
-    });
-
-    const profits = items.filter((i) => i.pnl > 0);
-    const losses = items.filter((i) => i.pnl < 0);
-    const flat = items.filter((i) => i.pnl === 0);
-    const profitSum = profits.reduce((s, i) => s + i.pnl, 0);
-    const lossSum = losses.reduce((s, i) => s + i.pnl, 0);
-    const total = profitSum + lossSum;
-
-    return { items, profits, losses, flat, profitSum, lossSum, total };
-  }, [frozenSignalRows, positions, positionRows]);
-
   return (
     <section className="pnl" id="pnl-tracker" aria-label="損益">
       <header className="pnl__head">
@@ -169,19 +124,20 @@ export function PnlTracker({ mark, notices, paper }: Props) {
       <p className="pnl__lead">
         お知らせのシグナルでその時点のエントリーなら今いくらだったか、保有中の含み損益、決済後の実現損益をまとめて表示します（仮想・参考{" "}
         {REF_LOTS} lot＝約 {yen(REF_LOTS * LOT_JPY_NOTIONAL)}{" "}
-        想定）。利確圏・損切圏で固定した円額は「固定仮損益」に一覧します。
+        想定）。利確圏・損切圏で固定した円額はお知らせ直下の{" "}
+        <a href="#fixed-pnl">固定仮損益</a> に一覧します。
       </p>
 
       <div className="pnl__grid">
-        <div className="pnl__card">
+        <div className="pnl__card pnl__card--wide">
           <h3 className="pnl__card-title">シグナル仮損益</h3>
           <p className="pnl__card-lead">
-            利確・損切前のシグナル評価のみ。圏内で固定されたものは下の「固定仮損益」へ移します。
+            利確・損切前のシグナル評価のみ。圏内で固定されたものはお知らせ下の「固定仮損益」へ移します。
           </p>
           {liveSignalRows.length === 0 ? (
             <p className="pnl__empty">
-              {signalRows.length > 0
-                ? "圏外のシグナルはありません（固定分は右／下の一覧へ）"
+              {frozenSignalCount > 0
+                ? "圏外のシグナルはありません（固定分はお知らせ下の一覧へ）"
                 : "まだ評価できるシグナルがありません"}
             </p>
           ) : (
@@ -220,128 +176,10 @@ export function PnlTracker({ mark, notices, paper }: Props) {
           )}
         </div>
 
-        <div className="pnl__card pnl__card--fixed" id="fixed-pnl">
-          <h3 className="pnl__card-title">固定仮損益</h3>
-          <p className="pnl__card-lead">
-            利確圏・損切圏ヒットで円建て固定したペーパー評価の一覧です（これ以上の値動きは反映しません）。
-          </p>
-
-          <div className="pnl__fixed-summary" role="group" aria-label="固定仮損益サマリー">
-            <div className="pnl__fixed-stat">
-              <span className="pnl__fixed-stat-label">利益</span>
-              <strong className="pnl__fixed-stat-value is-up">
-                {yen(fixedOverview.profitSum)}
-              </strong>
-              <span className="pnl__fixed-stat-count">
-                {fixedOverview.profits.length} 件
-              </span>
-            </div>
-            <div className="pnl__fixed-stat">
-              <span className="pnl__fixed-stat-label">損失</span>
-              <strong className="pnl__fixed-stat-value is-down">
-                {yen(fixedOverview.lossSum)}
-              </strong>
-              <span className="pnl__fixed-stat-count">
-                {fixedOverview.losses.length} 件
-              </span>
-            </div>
-            <div className="pnl__fixed-stat pnl__fixed-stat--total">
-              <span className="pnl__fixed-stat-label">合計</span>
-              <strong
-                className={`pnl__fixed-stat-value ${fixedOverview.total >= 0 ? "is-up" : "is-down"}`}
-              >
-                {yen(fixedOverview.total)}
-              </strong>
-              <span className="pnl__fixed-stat-count">
-                {fixedOverview.items.length} 件
-              </span>
-            </div>
-          </div>
-
-          {fixedOverview.items.length === 0 ? (
-            <p className="pnl__empty">圏内固定中のシグナル・建玉はありません</p>
-          ) : (
-            <ul className="pnl__fixed-list">
-              {fixedOverview.profits.length > 0 ? (
-                <li className="pnl__fixed-group">
-                  <h4 className="pnl__fixed-group-title is-up">利益</h4>
-                  <ul className="pnl__list">
-                    {fixedOverview.profits.map((item) => (
-                      <li key={item.key} className="pnl__row pnl__row--frozen">
-                        <div className="pnl__row-top">
-                          <span className="pnl__side pnl__side--neutral">
-                            {item.kind === "signal" ? "シグナル" : "建玉"} ·{" "}
-                            {zoneLabel(item.zone)}
-                          </span>
-                          <time className="pnl__when">
-                            {formatWhen(item.when)}
-                          </time>
-                        </div>
-                        <p className="pnl__row-title">{item.title}</p>
-                        <p className="pnl__amount is-up pnl__amount--frozen">
-                          固定仮損益 {yen(item.pnl)}
-                        </p>
-                      </li>
-                    ))}
-                  </ul>
-                </li>
-              ) : null}
-              {fixedOverview.losses.length > 0 ? (
-                <li className="pnl__fixed-group">
-                  <h4 className="pnl__fixed-group-title is-down">損失</h4>
-                  <ul className="pnl__list">
-                    {fixedOverview.losses.map((item) => (
-                      <li key={item.key} className="pnl__row pnl__row--frozen">
-                        <div className="pnl__row-top">
-                          <span className="pnl__side pnl__side--neutral">
-                            {item.kind === "signal" ? "シグナル" : "建玉"} ·{" "}
-                            {zoneLabel(item.zone)}
-                          </span>
-                          <time className="pnl__when">
-                            {formatWhen(item.when)}
-                          </time>
-                        </div>
-                        <p className="pnl__row-title">{item.title}</p>
-                        <p className="pnl__amount is-down pnl__amount--frozen">
-                          固定仮損益 {yen(item.pnl)}
-                        </p>
-                      </li>
-                    ))}
-                  </ul>
-                </li>
-              ) : null}
-              {fixedOverview.flat.length > 0 ? (
-                <li className="pnl__fixed-group">
-                  <h4 className="pnl__fixed-group-title">損益ゼロ</h4>
-                  <ul className="pnl__list">
-                    {fixedOverview.flat.map((item) => (
-                      <li key={item.key} className="pnl__row pnl__row--frozen">
-                        <div className="pnl__row-top">
-                          <span className="pnl__side pnl__side--neutral">
-                            {item.kind === "signal" ? "シグナル" : "建玉"} ·{" "}
-                            {zoneLabel(item.zone)}
-                          </span>
-                          <time className="pnl__when">
-                            {formatWhen(item.when)}
-                          </time>
-                        </div>
-                        <p className="pnl__row-title">{item.title}</p>
-                        <p className="pnl__amount pnl__amount--frozen">
-                          固定仮損益 {yen(item.pnl)}
-                        </p>
-                      </li>
-                    ))}
-                  </ul>
-                </li>
-              ) : null}
-            </ul>
-          )}
-        </div>
-
         <div className="pnl__card pnl__card--wide">
           <h3 className="pnl__card-title">保有中の含み損益（建玉ごと）</h3>
           <p className="pnl__card-lead">
-            複数あるときは1件ずつ分けて表示します。圏内固定の建玉は上の「固定仮損益」一覧にも集計されます。
+            複数あるときは1件ずつ分けて表示します。圏内固定の建玉はお知らせ下の「固定仮損益」一覧にも集計されます。
           </p>
           <p
             className={`pnl__total ${openUpnl >= 0 ? "is-up" : "is-down"}${anyFrozen ? " pnl__total--frozen" : ""}`}
