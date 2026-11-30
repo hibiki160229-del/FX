@@ -1,4 +1,5 @@
 import * as webpush from "web-push";
+import { isAllowedPushEndpoint } from "./endpoint";
 import {
   listPushSubscriptions,
   removePushSubscription,
@@ -18,7 +19,10 @@ export async function sendPushToAll(payload: PushPayload): Promise<{
   failed: number;
 }> {
   getVapidKeys();
-  const subs = listPushSubscriptions();
+  // Defense in depth: never outbound to non-allowlisted hosts
+  const subs = listPushSubscriptions().filter((s) =>
+    isAllowedPushEndpoint(s.endpoint),
+  );
   if (subs.length === 0) return { sent: 0, failed: 0 };
 
   const body = JSON.stringify({
@@ -33,6 +37,11 @@ export async function sendPushToAll(payload: PushPayload): Promise<{
 
   await Promise.all(
     subs.map(async (sub: StoredPushSubscription) => {
+      if (!isAllowedPushEndpoint(sub.endpoint)) {
+        removePushSubscription(sub.endpoint);
+        failed += 1;
+        return;
+      }
       try {
         await webpush.sendNotification(sub, body, {
           TTL: 60 * 60,
