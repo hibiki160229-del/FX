@@ -27,6 +27,7 @@ import {
   applyTakeProfitStopLoss,
   openMarket,
 } from "@/lib/paper/broker";
+import { isUsableMark } from "@/lib/paper/zones";
 import { loadPaperState, savePaperState } from "@/lib/paper/storage";
 import {
   applyLiveMark,
@@ -195,7 +196,10 @@ export function TradingDesk({ initial }: Props) {
     return applyLiveMark(payload.bars, liveQuote, 60);
   }, [payload.bars, liveQuote]);
 
-  const mark = liveQuote?.mid ?? liveBars.at(-1)?.close ?? 0;
+  const rawMark = liveQuote?.mid ?? liveBars.at(-1)?.close ?? 0;
+  // Drop non-positive / NaN mids so WEB loading or a bad SSE tick cannot
+  // false-trip TP/SL freeze or auto-close (long SL / short TP at mark=0).
+  const mark = isUsableMark(rawMark) ? rawMark : 0;
   const chartHints = useMemo(
     () =>
       evaluateSignals(liveBars, ruleSet, {
@@ -252,9 +256,9 @@ export function TradingDesk({ initial }: Props) {
     }
   }, []);
 
-  // Auto TP/SL close against live mark.
+  // Auto TP/SL close against live mark (usable mark only).
   useEffect(() => {
-    if (!paper || !Number.isFinite(mark) || paper.positions.length === 0) return;
+    if (!paper || !isUsableMark(mark) || paper.positions.length === 0) return;
     const { state: next, closed } = applyTakeProfitStopLoss(paper, mark);
     if (closed.length === 0) return;
     const key = closed.map((c) => `${c.id}:${c.reason}`).join("|");
@@ -383,7 +387,9 @@ export function TradingDesk({ initial }: Props) {
     const applyPricing = (body: PricingApiResponse) => {
       if (cancelled) return;
       setProviderStatus(body.status);
-      if (body.quote) setLiveQuote(body.quote);
+      if (body.quote && isUsableMark(body.quote.mid)) {
+        setLiveQuote(body.quote);
+      }
     };
 
     const pollOnce = async () => {
@@ -425,7 +431,7 @@ export function TradingDesk({ initial }: Props) {
           sseErrors = 0;
           try {
             const quote = JSON.parse((ev as MessageEvent).data) as LiveQuote;
-            if (!cancelled) setLiveQuote(quote);
+            if (!cancelled && isUsableMark(quote.mid)) setLiveQuote(quote);
           } catch {
             // ignore
           }

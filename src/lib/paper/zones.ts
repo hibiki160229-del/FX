@@ -10,6 +10,15 @@ function direction(side: ZoneSide): 1 | -1 {
 export type LevelZone = "none" | "tp" | "sl";
 
 /**
+ * Live mark safe for TP/SL band checks and paper valuation.
+ * Rejects 0 / NaN / non-positive so a loading or failed quote cannot
+ * falsely trip 損切圏 (long SL) or 利確圏 (short TP) on published WEB.
+ */
+export function isUsableMark(mark: number): boolean {
+  return Number.isFinite(mark) && mark > 0;
+}
+
+/**
  * 利確圏 / 損切圏 — mark has reached or passed the stored TP / SL level
  * (same threshold as paper auto-exit). TP wins when both would fire.
  */
@@ -19,6 +28,7 @@ export function levelZone(
   takeProfit?: number | null,
   stopLoss?: number | null,
 ): LevelZone {
+  if (!isUsableMark(mark)) return "none";
   const long = direction(side) === 1;
   if (
     takeProfit != null &&
@@ -55,6 +65,9 @@ export function effectiveMarkForPnl(
   takeProfit?: number | null,
   stopLoss?: number | null,
 ): FrozenMark {
+  if (!isUsableMark(liveMark)) {
+    return { mark: liveMark, zone: "none", frozen: false };
+  }
   const zone = levelZone(side, liveMark, takeProfit, stopLoss);
   if (zone === "tp" && takeProfit != null && Number.isFinite(takeProfit)) {
     return { mark: takeProfit, zone, frozen: true };

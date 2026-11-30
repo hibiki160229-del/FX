@@ -11,7 +11,7 @@ import {
   unrealizedPnl,
   type OpenMarketOpts,
 } from "@/lib/paper/broker";
-import { zoneAwarePnl } from "@/lib/paper/pnl";
+import { isUsableMark, zoneAwarePnl } from "@/lib/paper/pnl";
 import { resetPaperState, savePaperState } from "@/lib/paper/storage";
 import type { OhlcvBar, PaperState } from "@/lib/types";
 import { useState } from "react";
@@ -24,6 +24,7 @@ type Props = {
 };
 
 function yen(n: number) {
+  if (!Number.isFinite(n)) return "—";
   return new Intl.NumberFormat("ja-JP", {
     style: "currency",
     currency: "JPY",
@@ -47,16 +48,19 @@ function formatAt(ms: number) {
 export function PaperTrading({ state, mark, bars, onChange }: Props) {
   const [lots, setLots] = useState(1);
   const [flash, setFlash] = useState<string | null>(null);
-  const upnl = unrealizedPnl(state.positions, mark);
+  const markOk = isUsableMark(mark);
+  const upnl = markOk ? unrealizedPnl(state.positions, mark) : 0;
   const rpnl = realizedPnl(state.history);
-  const eq = equity(state, mark);
+  const eq = markOk ? equity(state, mark) : state.balance;
   const wr = closedWinRate(state.history);
-  const frozenOpen = state.positions.filter((p) => {
-    const tp = p.takeProfit;
-    const sl = p.stopLoss;
-    if (tp == null && sl == null) return false;
-    return zoneAwarePnl(p.side, p.entryPrice, mark, p.lots, tp, sl).frozen;
-  }).length;
+  const frozenOpen = markOk
+    ? state.positions.filter((p) => {
+        const tp = p.takeProfit;
+        const sl = p.stopLoss;
+        if (tp == null && sl == null) return false;
+        return zoneAwarePnl(p.side, p.entryPrice, mark, p.lots, tp, sl).frozen;
+      }).length
+    : 0;
 
   const commit = (next: PaperState, message?: string) => {
     savePaperState(next);
@@ -71,6 +75,11 @@ export function PaperTrading({ state, mark, bars, onChange }: Props) {
     side: "buy" | "sell",
     opts?: OpenMarketOpts & { lots?: number },
   ) => {
+    if (!markOk) {
+      setFlash("現在値の取得待ちです");
+      window.setTimeout(() => setFlash(null), 2200);
+      return false;
+    }
     const size = Math.max(0.1, Number(opts?.lots ?? lots) || 0.1);
     const levels = levelsForPosition(side, mark, bars);
     const next = openMarket(state, side, size, mark, {
@@ -119,7 +128,9 @@ export function PaperTrading({ state, mark, bars, onChange }: Props) {
       </div>
       <p className="paper__pnl-link">
         詳細な仮損益・含み・決済結果は{" "}
-        <a href="#pnl-tracker">損益パネル</a> で確認できます。
+        <a href="#pnl-tracker">損益パネル</a>
+        、圏内固定の円額一覧は <a href="#fixed-pnl">固定仮損益</a>{" "}
+        で確認できます。
       </p>
 
       <div className="paper__actions">
@@ -177,25 +188,37 @@ export function PaperTrading({ state, mark, bars, onChange }: Props) {
               const tp = p.takeProfit ?? fallback.takeProfit;
               const sl = p.stopLoss ?? fallback.stopLoss;
               // Freeze only on stored TP/SL (same as auto-exit); fallback is display-only.
-              const z = zoneAwarePnl(
-                p.side,
-                p.entryPrice,
-                mark,
-                p.lots,
-                p.takeProfit,
-                p.stopLoss,
-              );
+              const z = markOk
+                ? zoneAwarePnl(
+                    p.side,
+                    p.entryPrice,
+                    mark,
+                    p.lots,
+                    p.takeProfit,
+                    p.stopLoss,
+                  )
+                : {
+                    pnl: 0,
+                    move: 0,
+                    zone: "none" as const,
+                    frozen: false,
+                    valuedAt: mark,
+                  };
               const { pnl, move, zone, frozen, valuedAt } = z;
               const closeMark = frozen ? valuedAt : mark;
-              const showTpHit = frozen
-                ? zone === "tp"
-                : p.side === "buy"
-                  ? mark >= tp
-                  : mark <= tp;
-              const showSlHit = frozen
-                ? zone === "sl"
-                : !showTpHit &&
-                  (p.side === "buy" ? mark <= sl : mark >= sl);
+              const showTpHit =
+                markOk &&
+                (frozen
+                  ? zone === "tp"
+                  : p.side === "buy"
+                    ? mark >= tp
+                    : mark <= tp);
+              const showSlHit =
+                markOk &&
+                (frozen
+                  ? zone === "sl"
+                  : !showTpHit &&
+                    (p.side === "buy" ? mark <= sl : mark >= sl));
               return (
                 <li
                   key={p.id}
@@ -322,7 +345,7 @@ export function PaperTrading({ state, mark, bars, onChange }: Props) {
           </div>
           <div>
             <span className="paper__label">参考レート</span>
-            <strong>{mark.toFixed(3)}</strong>
+            <strong>{markOk ? mark.toFixed(3) : "—"}</strong>
           </div>
         </div>
 
