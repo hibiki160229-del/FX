@@ -1,4 +1,8 @@
 import {
+  clientKeyFromRequest,
+  takeRateLimit,
+} from "@/lib/analysis/rate-limit";
+import {
   upsertPushSubscription,
   type StoredPushSubscription,
 } from "@/lib/push";
@@ -7,8 +11,29 @@ import { NextResponse } from "next/server";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+/** Soft cap: subscribe is cheap but must not become an SSRF fan-out seed. */
+const SUBSCRIBE_LIMIT = 20;
+const SUBSCRIBE_WINDOW_MS = 60_000;
+
 export async function POST(req: Request) {
   try {
+    const rl = takeRateLimit(
+      `push-sub:${clientKeyFromRequest(req)}`,
+      SUBSCRIBE_LIMIT,
+      SUBSCRIBE_WINDOW_MS,
+    );
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "rate_limited" },
+        {
+          status: 429,
+          headers: {
+            "Retry-After": String(Math.ceil(rl.retryAfterMs / 1000) || 1),
+          },
+        },
+      );
+    }
+
     const body = (await req.json()) as {
       subscription?: StoredPushSubscription;
     };
@@ -19,8 +44,15 @@ export async function POST(req: Request) {
         { status: 400 },
       );
     }
-    const count = upsertPushSubscription(sub);
-    return NextResponse.json({ ok: true, count });
+
+    const result = upsertPushSubscription(sub);
+    if (!result.ok) {
+      return NextResponse.json(
+        { error: "endpoint_not_allowed", reason: result.reason },
+        { status: 400 },
+      );
+    }
+    return NextResponse.json({ ok: true, count: result.count });
   } catch {
     return NextResponse.json({ error: "bad request" }, { status: 400 });
   }

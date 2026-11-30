@@ -1,5 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import path from "path";
+import {
+  checkPushEndpoint,
+  checkPushKeys,
+  isAllowedPushEndpoint,
+} from "./endpoint";
 
 export type StoredPushSubscription = {
   endpoint: string;
@@ -17,6 +22,13 @@ const g = globalThis as typeof globalThis & {
   __enmyakuPushSubs?: StoredPushSubscription[];
 };
 
+function isValidStored(s: unknown): s is StoredPushSubscription {
+  if (!s || typeof s !== "object") return false;
+  const sub = s as StoredPushSubscription;
+  if (!checkPushKeys(sub.keys ?? {})) return false;
+  return isAllowedPushEndpoint(sub.endpoint);
+}
+
 function load(): StoredPushSubscription[] {
   if (g.__enmyakuPushSubs) return g.__enmyakuPushSubs;
   try {
@@ -25,8 +37,11 @@ function load(): StoredPushSubscription[] {
         readFileSync(FILE, "utf8"),
       ) as StoredPushSubscription[];
       if (Array.isArray(raw)) {
-        g.__enmyakuPushSubs = raw.filter((s) => s?.endpoint && s?.keys);
-        return g.__enmyakuPushSubs;
+        const cleaned = raw.filter(isValidStored);
+        g.__enmyakuPushSubs = cleaned;
+        // Drop previously stored attacker endpoints on next boot
+        if (cleaned.length !== raw.length) save(cleaned);
+        return cleaned;
       }
     }
   } catch {
@@ -47,23 +62,47 @@ function save(list: StoredPushSubscription[]) {
 }
 
 export function listPushSubscriptions(): StoredPushSubscription[] {
-  return [...load()];
+  return load().filter(isValidStored);
 }
 
-export function upsertPushSubscription(sub: StoredPushSubscription): number {
-  if (!sub?.endpoint || !sub?.keys?.p256dh || !sub?.keys?.auth) {
-    return listPushSubscriptions().length;
+export type UpsertResult =
+  | { ok: true; count: number }
+  | { ok: false; reason: string; count: number };
+
+export function upsertPushSubscription(
+  sub: StoredPushSubscription,
+): UpsertResult {
+  const count = listPushSubscriptions().length;
+  const ep = checkPushEndpoint(sub?.endpoint);
+  if (!ep.ok) return { ok: false, reason: ep.reason, count };
+  if (!checkPushKeys(sub.keys ?? {})) {
+    return { ok: false, reason: "invalid_keys", count };
   }
-  const list = load().filter((s) => s.endpoint !== sub.endpoint);
-  list.push(sub);
+
+  const normalized: StoredPushSubscription = {
+    endpoint: ep.endpoint,
+    keys: {
+      p256dh: sub.keys.p256dh,
+      auth: sub.keys.auth,
+    },
+    expirationTime: sub.expirationTime ?? null,
+  };
+
+  const list = load().filter((s) => s.endpoint !== normalized.endpoint);
+  list.push(normalized);
   // Cap to avoid unbounded growth on a personal app
-  const next = list.slice(-40);
+  const next = list.filter(isValidStored).slice(-40);
   save(next);
-  return next.length;
+  return { ok: true, count: next.length };
 }
 
 export function removePushSubscription(endpoint: string): number {
-  const next = load().filter((s) => s.endpoint !== endpoint);
+  if (typeof endpoint !== "string" || !endpoint) {
+    return listPushSubscriptions().length;
+  }
+  const ep = checkPushEndpoint(endpoint);
+  const target = ep.ok ? ep.endpoint : endpoint;
+  const next = load().filter((s) => s.endpoint !== target);
   save(next);
   return next.length;
 }

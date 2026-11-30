@@ -1,9 +1,15 @@
 export { getVapidKeys } from "./vapid";
 export {
+  checkPushEndpoint,
+  checkPushKeys,
+  isAllowedPushEndpoint,
+} from "./endpoint";
+export {
   listPushSubscriptions,
   removePushSubscription,
   upsertPushSubscription,
   type StoredPushSubscription,
+  type UpsertResult,
 } from "./subscriptions";
 export { sendPushToAll, type PushPayload } from "./send";
 export {
