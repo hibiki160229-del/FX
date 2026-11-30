@@ -1370,6 +1370,33 @@ a {
   letter-spacing: 0.04em;
 }
 
+.paper__ticket--frozen {
+  outline: 1px solid rgba(232, 240, 242, 0.14);
+  background: rgba(232, 240, 242, 0.03);
+}
+
+.paper__eval-live {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: rgba(232, 240, 242, 0.42);
+}
+
+.paper__pnl-frozen {
+  font-size: 1.05em;
+  font-weight: 800;
+}
+
+.paper__freeze-note {
+  margin: 0.35rem 0 0.55rem;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: rgba(232, 240, 242, 0.72);
+}
+
+.paper__freeze-note strong {
+  font-variant-numeric: tabular-nums;
+}
+
 @media (max-width: 720px) {
   .entry-banner__levels {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1933,10 +1960,57 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
+.pnl__amount--frozen {
+  font-size: 1.2rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
 .pnl__amount-note {
   font-size: 0.72rem;
   font-weight: 500;
   color: rgba(232, 240, 242, 0.45);
+}
+
+.pnl__freeze-note {
+  margin: 0.25rem 0 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: rgba(232, 240, 242, 0.68);
+}
+
+.pnl__freeze-note strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.pnl__freeze-banner {
+  margin: 0 0 0.75rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid rgba(232, 240, 242, 0.12);
+  background: rgba(232, 240, 242, 0.04);
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: rgba(232, 240, 242, 0.78);
+}
+
+.pnl__freeze-banner strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.pnl__total--frozen {
+  font-weight: 800;
+}
+
+.pnl__row--frozen,
+.pnl__ticket--frozen {
+  outline: 1px solid rgba(232, 240, 242, 0.12);
+  background: rgba(232, 240, 242, 0.03);
+}
+
+.pnl__eval-live {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: rgba(232, 240, 242, 0.42);
 }
 
 .paper__ticket-note {

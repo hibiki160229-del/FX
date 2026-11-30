@@ -1,3 +1,4 @@
+import { effectiveMarkForPnl } from "@/lib/paper/zones";
 import type { PaperState, Position, TradeLogEntry, TradeSide } from "@/lib/types";
 
 export const INITIAL_BALANCE = 1_000_000; // JPY virtual
@@ -22,11 +23,20 @@ function uid(prefix: string) {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/** Unrealized PnL in JPY for open positions at mark. */
+/**
+ * Unrealized PnL in JPY for open positions at mark.
+ * Inside 利確圏 / 損切圏, each ticket is valued at its TP/SL (frozen).
+ */
 export function unrealizedPnl(positions: Position[], mark: number): number {
   return positions.reduce((sum, p) => {
+    const { mark: valuedAt } = effectiveMarkForPnl(
+      p.side,
+      mark,
+      p.takeProfit,
+      p.stopLoss,
+    );
     const dir = p.side === "buy" ? 1 : -1;
-    const pipMove = (mark - p.entryPrice) * dir;
+    const pipMove = (valuedAt - p.entryPrice) * dir;
     return sum + pipMove * (p.lots * LOT_JPY_NOTIONAL);
   }, 0);
 }
@@ -132,8 +142,9 @@ export function closePosition(
 }
 
 /**
- * Auto-close positions that have crossed stored TP or SL at mark.
- * TP is checked before SL when both would fire on the same tick.
+ * Auto-close positions that have entered 利確圏 / 損切圏 at mark.
+ * Closes at the TP/SL level (not the overshooting live mark) so realized
+ * PnL matches the frozen 仮損益. TP is checked before SL on the same tick.
  */
 export function applyTakeProfitStopLoss(
   state: PaperState,
@@ -150,24 +161,19 @@ export function applyTakeProfitStopLoss(
     const stillOpen = next.positions.some((p) => p.id === pos.id);
     if (!stillOpen) continue;
 
-    const hitTp =
-      pos.takeProfit != null &&
-      (pos.side === "buy"
-        ? mark >= pos.takeProfit
-        : mark <= pos.takeProfit);
-    const hitSl =
-      !hitTp &&
-      pos.stopLoss != null &&
-      (pos.side === "buy"
-        ? mark <= pos.stopLoss
-        : mark >= pos.stopLoss);
+    const eff = effectiveMarkForPnl(
+      pos.side,
+      mark,
+      pos.takeProfit,
+      pos.stopLoss,
+    );
+    if (!eff.frozen || (eff.zone !== "tp" && eff.zone !== "sl")) continue;
 
-    if (!hitTp && !hitSl) continue;
-
-    const reason = hitTp ? "tp" : "sl";
-    const note = hitTp ? "利確（自動・仮想）" : "損切（自動・仮想）";
+    const reason = eff.zone;
+    const note =
+      reason === "tp" ? "利確（自動・仮想）" : "損切（自動・仮想）";
     const before = next.balance;
-    next = closePosition(next, pos.id, mark, note);
+    next = closePosition(next, pos.id, eff.mark, note);
     closed.push({
       id: pos.id,
       reason,

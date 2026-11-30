@@ -1,8 +1,17 @@
 import type { EntrySide } from "@/lib/alerts";
 import { LOT_JPY_NOTIONAL } from "./broker";
 import type { TradeSide } from "@/lib/types";
+import {
+  effectiveMarkForPnl,
+  levelZone,
+  type FrozenMark,
+  type LevelZone,
+} from "./zones";
 
 export type PnlSide = EntrySide | TradeSide;
+
+export { effectiveMarkForPnl, levelZone };
+export type { FrozenMark, LevelZone };
 
 function direction(side: PnlSide): 1 | -1 {
   return side === "long" || side === "buy" ? 1 : -1;
@@ -31,28 +40,30 @@ export function favorableMove(side: PnlSide, entryPrice: number, mark: number): 
   return (mark - entryPrice) * direction(side);
 }
 
-export type LevelZone = "none" | "tp" | "sl";
+export type ZonePnl = {
+  pnl: number;
+  move: number;
+  zone: LevelZone;
+  frozen: boolean;
+  /** Price used for the PnL (TP/SL when frozen). */
+  valuedAt: number;
+};
 
-export function levelZone(
+/** PnL at live mark, or frozen at TP/SL when inside that band. */
+export function zoneAwarePnl(
   side: PnlSide,
-  mark: number,
+  entryPrice: number,
+  liveMark: number,
+  lots = 1,
   takeProfit?: number | null,
   stopLoss?: number | null,
-): LevelZone {
-  const long = direction(side) === 1;
-  if (
-    takeProfit != null &&
-    Number.isFinite(takeProfit) &&
-    (long ? mark >= takeProfit : mark <= takeProfit)
-  ) {
-    return "tp";
-  }
-  if (
-    stopLoss != null &&
-    Number.isFinite(stopLoss) &&
-    (long ? mark <= stopLoss : mark >= stopLoss)
-  ) {
-    return "sl";
-  }
-  return "none";
+): ZonePnl {
+  const eff = effectiveMarkForPnl(side, liveMark, takeProfit, stopLoss);
+  return {
+    pnl: pricePnlJpy(side, entryPrice, eff.mark, lots),
+    move: favorableMove(side, entryPrice, eff.mark),
+    zone: eff.zone,
+    frozen: eff.frozen,
+    valuedAt: eff.mark,
+  };
 }
