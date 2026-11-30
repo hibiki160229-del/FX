@@ -1108,18 +1108,28 @@ a {
   color: var(--gold-soft);
 }
 
+/* —— お知らせ + 固定仮損益 stack (always visible, even when empty) —— */
+.desk__notices-stack {
+  margin: 0 0 1.75rem;
+  padding: 0.15rem 0 0.35rem;
+  border-top: 1px solid rgba(158, 196, 210, 0.18);
+  border-bottom: 1px solid rgba(158, 196, 210, 0.1);
+}
+
 /* —— お知らせ feed —— */
 .notices {
-  margin: 0 0 0.85rem;
-  padding: 1.1rem 0 0.25rem;
-  border-top: 1px solid rgba(158, 196, 210, 0.14);
+  margin: 0 0 0.65rem;
+  padding: 1.1rem 0 0.35rem;
+  border-top: none;
+  min-height: 7.5rem;
 }
 
 /* 固定仮損益 — sit directly under お知らせ */
 .pnl--fixed-near-notices {
-  margin: 0 0 1.75rem;
-  padding: 0.35rem 0 0.25rem;
-  border-top: none;
+  margin: 0;
+  padding: 0.85rem 0 0.45rem;
+  border-top: 1px solid rgba(158, 196, 210, 0.12);
+  min-height: 10rem;
 }
 
 .pnl--fixed-near-notices .pnl__title {
@@ -1175,8 +1185,9 @@ a {
 
 .notices__empty {
   margin: 0;
+  padding: 0.65rem 0 0.25rem;
   font-size: 0.9rem;
-  color: rgba(232, 240, 242, 0.45);
+  color: rgba(232, 240, 242, 0.62);
 }
 
 .notices__list {
