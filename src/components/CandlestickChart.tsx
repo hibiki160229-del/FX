@@ -333,7 +333,7 @@ export function CandlestickChart({ bars, indicators }: Props) {
   return (
     <div
       ref={containerRef}
-      className="chart-canvas h-[clamp(360px,52vh,560px)] w-full min-h-[360px]"
+      className="chart-canvas"
       aria-label="USD/JPY ローソク足チャート"
     />
   );

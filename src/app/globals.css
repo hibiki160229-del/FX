@@ -322,6 +322,16 @@ a {
   margin-bottom: 1.25rem;
 }
 
+/* Hash targets — keep titles clear of the sticky mobile toolbar */
+#entry-alerts,
+#notices,
+#fixed-pnl,
+#pnl-tracker,
+#signal-hints,
+#push-enable {
+  scroll-margin-top: 4.5rem;
+}
+
 .desk__meta {
   display: flex;
   flex-wrap: wrap;
@@ -607,6 +617,9 @@ a {
 }
 
 .desk__chart-wrap {
+  position: relative;
+  z-index: 0;
+  overflow: hidden; /* contain lightweight-charts canvas bleed on Safari */
   border: 1px solid var(--line);
   background: linear-gradient(180deg, rgba(6, 40, 52, 0.7), rgba(2, 16, 24, 0.9));
   padding: 0.5rem;
@@ -618,7 +631,9 @@ a {
   min-height: clamp(360px, 52vh, 560px);
 }
 
-.desk__chart-wrap--hero > div {
+.desk__chart-wrap--hero > div,
+.desk__chart-wrap--hero .chart-canvas {
+  width: 100%;
   min-height: inherit;
   height: clamp(360px, 52vh, 560px);
 }
@@ -942,6 +957,7 @@ a {
 /* —— Entry alerts (banner / toast) —— */
 .entry-alerts {
   position: relative;
+  z-index: 1;
   margin-bottom: 1.35rem;
 }
 
@@ -1110,10 +1126,17 @@ a {
 
 /* —— お知らせ + 固定仮損益 stack (always visible, even when empty) —— */
 .desk__notices-stack {
+  position: relative;
+  z-index: 1;
   margin: 0 0 1.75rem;
   padding: 0.15rem 0 0.35rem;
   border-top: 1px solid rgba(158, 196, 210, 0.18);
   border-bottom: 1px solid rgba(158, 196, 210, 0.1);
+  background: linear-gradient(
+    180deg,
+    rgba(3, 20, 30, 0.55) 0%,
+    rgba(3, 20, 30, 0.2) 100%
+  );
 }
 
 /* —— お知らせ feed —— */
@@ -2286,6 +2309,9 @@ a {
     align-items: start;
     padding-top: clamp(3.25rem, 11vh, 5rem);
     padding-bottom: 2rem;
+    /* Transformed chartDrift children can paint past overflow:hidden on iOS */
+    -webkit-clip-path: inset(0);
+    clip-path: inset(0);
   }
 
   .hero__chart {
@@ -2293,6 +2319,50 @@ a {
     inset: 18% -16% -10% -8%;
     opacity: 1;
     filter: blur(0.2px) saturate(1.3) contrast(1.1);
+  }
+
+  .workspace {
+    /* Opaque plane so hero chart bleed cannot hide desk sections */
+    isolation: isolate;
+    z-index: 1;
+    background:
+      radial-gradient(ellipse 60% 40% at 80% 0%, rgba(10, 85, 104, 0.22), transparent 55%),
+      linear-gradient(180deg, #010d14 0%, #061822 55%, #061822 100%);
+  }
+
+  .desk__toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    margin-left: -0.35rem;
+    margin-right: -0.35rem;
+    padding: 0.55rem 0.35rem 0.65rem;
+    background: linear-gradient(
+      180deg,
+      rgba(1, 13, 20, 0.97) 0%,
+      rgba(1, 13, 20, 0.92) 70%,
+      rgba(1, 13, 20, 0.78) 100%
+    );
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid rgba(158, 196, 210, 0.12);
+  }
+
+  .desk__chart-wrap--hero {
+    min-height: clamp(220px, 36vh, 360px);
+  }
+
+  .desk__chart-wrap--hero > div,
+  .desk__chart-wrap--hero .chart-canvas {
+    min-height: 220px;
+    height: clamp(220px, 36vh, 360px);
+  }
+
+  .desk__notices-stack {
+    margin-bottom: 1.25rem;
+  }
+
+  .pnl--fixed-near-notices {
+    min-height: 8.5rem;
   }
 
   .hero__veil {
