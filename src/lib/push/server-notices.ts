@@ -1,3 +1,5 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import path from "path";
 import type { EntryAlert } from "@/lib/alerts";
 import { ENTRY_ALERT_COOLDOWN_MS } from "@/lib/alerts";
 
@@ -17,13 +19,63 @@ export type ServerSignalNotice = {
 };
 
 const MAX = 40;
+const DATA_DIR = path.join(process.cwd(), ".data");
+const FILE = path.join(DATA_DIR, "server-notices.json");
 
 const g = globalThis as typeof globalThis & {
   __enmyakuServerNotices?: ServerSignalNotice[];
   __enmyakuPushCooldown?: Map<string, number>;
+  __enmyakuServerNoticesLoaded?: boolean;
 };
 
+function isValidNotice(n: unknown): n is ServerSignalNotice {
+  if (!n || typeof n !== "object") return false;
+  const x = n as ServerSignalNotice;
+  return (
+    typeof x.id === "string" &&
+    (x.side === "long" || x.side === "short") &&
+    (x.labelJa === "買い" || x.labelJa === "売り") &&
+    typeof x.title === "string" &&
+    typeof x.entryPrice === "number" &&
+    Number.isFinite(x.entryPrice) &&
+    x.entryPrice > 0 &&
+    typeof x.takeProfit === "number" &&
+    Number.isFinite(x.takeProfit) &&
+    typeof x.stopLoss === "number" &&
+    Number.isFinite(x.stopLoss) &&
+    typeof x.rewardR === "number" &&
+    typeof x.strength === "number" &&
+    Array.isArray(x.reasons) &&
+    typeof x.at === "number" &&
+    typeof x.receivedAt === "number"
+  );
+}
+
+function loadFromDisk(): ServerSignalNotice[] {
+  try {
+    if (!existsSync(FILE)) return [];
+    const raw = JSON.parse(readFileSync(FILE, "utf8")) as unknown;
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(isValidNotice).slice(0, MAX);
+  } catch {
+    return [];
+  }
+}
+
+function persist(list: ServerSignalNotice[]) {
+  try {
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(FILE, JSON.stringify(list.slice(0, MAX), null, 2), "utf8");
+  } catch {
+    // ephemeral hosts may refuse writes
+  }
+}
+
 function notices(): ServerSignalNotice[] {
+  if (!g.__enmyakuServerNoticesLoaded) {
+    g.__enmyakuServerNotices = loadFromDisk();
+    g.__enmyakuServerNoticesLoaded = true;
+  }
   if (!g.__enmyakuServerNotices) g.__enmyakuServerNotices = [];
   return g.__enmyakuServerNotices;
 }
@@ -78,5 +130,11 @@ export function prependServerNotice(alert: EntryAlert): ServerSignalNotice {
   const list = notices();
   const next = [item, ...list.filter((n) => n.id !== item.id)].slice(0, MAX);
   g.__enmyakuServerNotices = next;
+  persist(next);
   return item;
+}
+
+/** True when this id was newly inserted (not already present). */
+export function hasServerNotice(id: string): boolean {
+  return notices().some((n) => n.id === id);
 }
