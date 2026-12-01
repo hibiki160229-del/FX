@@ -562,6 +562,24 @@ export function TradingDesk({ initial }: Props) {
         onAnnounce={pushNotice}
       />
 
+      {/*
+        Always mount お知らせ → 固定仮損益 as one visible stack (empty states
+        stay on screen; never hide the block when the 11/30+ filter is empty).
+        On phone this must sit directly under いまのシグナル — chart + paper
+        previously pushed the pair ~1.5–2 viewports down so it looked “missing”.
+      */}
+      <div className="desk__notices-stack">
+        <NoticeFeed
+          items={notices}
+          unread={noticeUnread}
+          onMarkAllRead={() => setNotices(markAllNoticesRead(notices))}
+          onClear={() => setNotices(clearNotices())}
+          onTrade={tradeFromNotice}
+        />
+
+        <FixedPnlPanel mark={mark} notices={notices} paper={paper} />
+      </div>
+
       <div className="desk__chart-block">
         <div className="desk__chart-tools">
           <IndicatorToggles value={indicators} onChange={setIndicators} />
@@ -587,23 +605,6 @@ export function TradingDesk({ initial }: Props) {
           <p className="paper__empty">口座を準備中…</p>
         )}
       </section>
-
-      {/*
-        Always mount お知らせ → 固定仮損益 as one visible stack (empty states
-        stay on screen; never hide the block when the 11/30+ filter is empty).
-        Placed above 損益 so the pair is not buried under push / foldouts.
-      */}
-      <div className="desk__notices-stack">
-        <NoticeFeed
-          items={notices}
-          unread={noticeUnread}
-          onMarkAllRead={() => setNotices(markAllNoticesRead(notices))}
-          onClear={() => setNotices(clearNotices())}
-          onTrade={tradeFromNotice}
-        />
-
-        <FixedPnlPanel mark={mark} notices={notices} paper={paper} />
-      </div>
 
       <PnlTracker mark={mark} notices={feedNotices} paper={paper} />
 
