@@ -102,13 +102,31 @@ export function PushEnable() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ subscription: sub.toJSON() }),
       });
-      if (!save.ok) throw new Error("subscribe");
+      if (!save.ok) {
+        let reason = "";
+        try {
+          const err = (await save.json()) as { reason?: string; error?: string };
+          reason = err.reason || err.error || "";
+        } catch {
+          /* ignore */
+        }
+        if (reason === "endpoint_host_not_allowed") {
+          setStatus("error");
+          setMessage(
+            "この端末のプッシュ配信先が許可リスト外です。アプリを更新後にもう一度オンにしてください",
+          );
+          return;
+        }
+        throw new Error(reason || "subscribe");
+      }
 
       setStatus("on");
       setMessage("スマホ通知オン — デスクを閉じてもシグナルが届きます");
     } catch {
       setStatus("error");
-      setMessage("通知の設定に失敗しました。HTTPS と通知許可を確認してください");
+      setMessage(
+        "通知の設定に失敗しました。HTTPS・通知許可、iPhone はホーム画面追加後かを確認してください",
+      );
     } finally {
       setBusy(false);
     }

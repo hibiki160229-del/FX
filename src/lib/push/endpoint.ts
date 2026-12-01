@@ -1,11 +1,16 @@
 /**
  * Web Push endpoint SSRF guard.
  * Only store / deliver to known browser push-service hosts over HTTPS:443.
+ *
+ * Hosts follow pushpad/known-push-services + Chromium push_messaging_constants:
+ * Chrome stable → fcm.googleapis.com; Chromium/some Android builds → jmt17.google.com.
  */
 
 const EXACT_HOSTS = new Set([
   "fcm.googleapis.com",
   "android.googleapis.com",
+  // Chromium / non-stable Chrome Web Push (see chromium push_messaging_constants.cc)
+  "jmt17.google.com",
   "updates.push.services.mozilla.com",
   "push.services.mozilla.com",
   "web.push.apple.com",

@@ -2011,9 +2011,13 @@ a {
 }
 
 .pnl__amount--frozen {
+  display: block;
   font-size: 1.2rem;
   font-weight: 800;
   letter-spacing: 0.01em;
+  overflow: visible;
+  white-space: normal;
+  word-break: break-word;
 }
 
 .pnl__amount-note {
@@ -2060,9 +2064,23 @@ a {
 }
 
 .pnl__fixed-stat-value {
-  font-size: 1.05rem;
+  display: block;
+  font-size: 1.15rem;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
-  line-height: 1.2;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+  color: var(--foam);
+  min-height: 1.35em;
+  overflow: visible;
+}
+
+.pnl__fixed-stat-value.is-up {
+  color: var(--up);
+}
+
+.pnl__fixed-stat-value.is-down {
+  color: var(--down);
 }
 
 .pnl__fixed-stat-count {

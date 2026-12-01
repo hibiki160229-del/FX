@@ -5,7 +5,10 @@ import { CandlestickChart } from "@/components/CandlestickChart";
 import { CollapsibleSection } from "@/components/CollapsibleSection";
 import { EntryAlerts } from "@/components/EntryAlerts";
 import { IndicatorToggles } from "@/components/IndicatorToggles";
-import { FixedPnlPanel } from "@/components/FixedPnlPanel";
+import {
+  FixedPnlPanel,
+  type FixedPnlRemoteRow,
+} from "@/components/FixedPnlPanel";
 import { NoticeFeed, noticeAsAlert } from "@/components/NoticeFeed";
 import { PaperTrading } from "@/components/PaperTrading";
 import { PnlTracker } from "@/components/PnlTracker";
@@ -115,6 +118,7 @@ export function TradingDesk({ initial }: Props) {
   const [pollError, setPollError] = useState<string | null>(null);
   const [deskFlash, setDeskFlash] = useState<string | null>(null);
   const [notices, setNotices] = useState<SignalNotice[]>([]);
+  const [remoteFixed, setRemoteFixed] = useState<FixedPnlRemoteRow[]>([]);
   const [multiTfHints, setMultiTfHints] = useState<SignalHint[]>([]);
   const [multiTfAlerts, setMultiTfAlerts] = useState<EntryAlert[]>([]);
   const inFlight = useRef(false);
@@ -126,8 +130,7 @@ export function TradingDesk({ initial }: Props) {
     setNotices(loadNotices());
   }, []);
 
-  // Pull server-watched signals (works even when this tab was closed).
-  // Server-side signal watcher runs on its own scheduler/keepalive.
+  // Pull server お知らせ + fixed PnL (cross-device; localStorage is per-browser).
   useEffect(() => {
     let cancelled = false;
 
@@ -137,21 +140,32 @@ export function TradingDesk({ initial }: Props) {
         if (!res.ok || cancelled) return;
         const json = (await res.json()) as {
           notices: SignalNotice[];
+          fixedPnl?: FixedPnlRemoteRow[];
         };
         setNotices((prev) => {
           const { items, added } = mergeRemoteNotices(prev, json.notices ?? []);
           return added > 0 ? items : prev;
         });
+        if (Array.isArray(json.fixedPnl)) {
+          setRemoteFixed(json.fixedPnl);
+        }
       } catch {
         // ignore
       }
     };
 
     void sync();
-    const id = window.setInterval(() => void sync(), 60_000);
+    const id = window.setInterval(() => void sync(), 30_000);
+    const onVis = () => {
+      if (document.visibilityState === "visible") void sync();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("focus", onVis);
     return () => {
       cancelled = true;
       window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("focus", onVis);
     };
   }, []);
 
@@ -308,6 +322,12 @@ export function TradingDesk({ initial }: Props) {
       const { items, added } = prependNotice(prev, alert);
       return added ? items : prev;
     });
+    // Fan-out to phone: persist server notice + Web Push
+    void fetch("/api/signals/notice", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ alert }),
+    }).catch(() => {});
   }, []);
 
   const tradeFromNotice = useCallback(
@@ -577,7 +597,12 @@ export function TradingDesk({ initial }: Props) {
           onTrade={tradeFromNotice}
         />
 
-        <FixedPnlPanel mark={mark} notices={notices} paper={paper} />
+        <FixedPnlPanel
+          mark={mark}
+          notices={notices}
+          paper={paper}
+          remoteFixed={remoteFixed}
+        />
       </div>
 
       <div className="desk__chart-block">

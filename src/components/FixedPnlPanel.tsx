@@ -7,26 +7,39 @@ import {
 } from "@/lib/notices";
 import { isUsableMark, zoneAwarePnl, type LevelZone } from "@/lib/paper/pnl";
 import type { PaperState } from "@/lib/types";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 const REF_LOTS = 1;
 
 export { FIXED_PNL_FROM_MS };
 
+export type FixedPnlRemoteRow = {
+  key: string;
+  title: string;
+  when: number;
+  zone: "tp" | "sl";
+  pnl: number;
+  kind: "signal" | "position";
+};
+
 type Props = {
   mark: number;
   notices: SignalNotice[];
   paper: PaperState | null;
+  /** Server snapshots so phone shows 額 even before local freeze recompute. */
+  remoteFixed?: FixedPnlRemoteRow[];
 };
 
 function yen(n: number) {
   if (!Number.isFinite(n)) return "—";
   const v = Math.round(n);
-  return new Intl.NumberFormat("ja-JP", {
-    style: "currency",
-    currency: "JPY",
+  // Explicit ￥ — avoids rare mobile Intl currency glyph blanks
+  const abs = Math.abs(v);
+  const body = new Intl.NumberFormat("ja-JP", {
     maximumFractionDigits: 0,
-  }).format(v === 0 ? 0 : v);
+  }).format(abs);
+  if (v < 0) return `−￥${body}`;
+  return `￥${body}`;
 }
 
 function formatWhen(ms: number) {
@@ -56,66 +69,120 @@ type FixedItem = {
   zone: LevelZone;
   pnl: number;
   kind: "signal" | "position";
+  side: "long" | "short" | "buy" | "sell";
+  valuedAt: number;
 };
 
 /**
  * Always mounts the 固定仮損益 shell under お知らせ.
- * Rows/totals use 2026-11-30 00:00 Asia/Tokyo inclusive; empty lists
- * still show summary + empty copy (never hide the whole block).
+ * Live freeze from notices/paper + shared server snapshots (cross-device 額).
  */
-export function FixedPnlPanel({ mark, notices, paper }: Props) {
+export function FixedPnlPanel({ mark, notices, paper, remoteFixed = [] }: Props) {
   const markOk = isUsableMark(mark);
   const positions = useMemo(() => paper?.positions ?? [], [paper]);
+  const lastPublish = useRef("");
 
-  const fixedOverview = useMemo(() => {
+  const liveItems = useMemo(() => {
     const items: FixedItem[] = [];
+    if (!markOk) return items;
 
-    if (markOk) {
-      for (const n of notices) {
-        if (!isOnOrAfterNoticeCutoff(n.receivedAt)) continue;
-        const z = zoneAwarePnl(
-          n.side,
-          n.entryPrice,
-          mark,
-          REF_LOTS,
-          n.takeProfit,
-          n.stopLoss,
-        );
-        if (!z.frozen) continue;
-        items.push({
-          key: `sig:${n.id}:${n.receivedAt}`,
-          title: n.title,
-          when: n.receivedAt,
-          zone: z.zone,
-          pnl: z.pnl,
-          kind: "signal",
-        });
-      }
-
-      positions.forEach((p, idx) => {
-        if (!isOnOrAfterNoticeCutoff(p.openedAt)) return;
-        const row = zoneAwarePnl(
-          p.side,
-          p.entryPrice,
-          mark,
-          p.lots,
-          p.takeProfit,
-          p.stopLoss,
-        );
-        if (!row.frozen) return;
-        items.push({
-          key: `pos:${p.id}`,
-          title: p.note?.trim() || `建玉 #${idx + 1}`,
-          when: p.openedAt,
-          zone: row.zone,
-          pnl: row.pnl,
-          kind: "position",
-        });
+    for (const n of notices) {
+      if (!isOnOrAfterNoticeCutoff(n.receivedAt)) continue;
+      const z = zoneAwarePnl(
+        n.side,
+        n.entryPrice,
+        mark,
+        REF_LOTS,
+        n.takeProfit,
+        n.stopLoss,
+      );
+      if (!z.frozen || (z.zone !== "tp" && z.zone !== "sl")) continue;
+      items.push({
+        key: `sig:${n.id}`,
+        title: n.title,
+        when: n.receivedAt,
+        zone: z.zone,
+        pnl: z.pnl,
+        kind: "signal",
+        side: n.side,
+        valuedAt: z.valuedAt,
       });
     }
 
-    items.sort((a, b) => b.when - a.when);
+    positions.forEach((p, idx) => {
+      if (!isOnOrAfterNoticeCutoff(p.openedAt)) return;
+      const row = zoneAwarePnl(
+        p.side,
+        p.entryPrice,
+        mark,
+        p.lots,
+        p.takeProfit,
+        p.stopLoss,
+      );
+      if (!row.frozen || (row.zone !== "tp" && row.zone !== "sl")) return;
+      items.push({
+        key: `pos:${p.id}`,
+        title: p.note?.trim() || `建玉 #${idx + 1}`,
+        when: p.openedAt,
+        zone: row.zone,
+        pnl: row.pnl,
+        kind: "position",
+        side: p.side,
+        valuedAt: row.valuedAt,
+      });
+    });
 
+    return items;
+  }, [notices, positions, mark, markOk]);
+
+  // Publish live freezes so the other device (phone) can show 額.
+  useEffect(() => {
+    if (liveItems.length === 0) return;
+    const payload = liveItems.map((i) => ({
+      key: i.key,
+      title: i.title,
+      when: i.when,
+      zone: i.zone as "tp" | "sl",
+      pnl: i.pnl,
+      kind: i.kind,
+      side: i.side,
+      valuedAt: i.valuedAt,
+    }));
+    const sig = JSON.stringify(payload);
+    if (sig === lastPublish.current) return;
+    lastPublish.current = sig;
+    void fetch("/api/pnl/fixed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items: payload }),
+    }).catch(() => {});
+  }, [liveItems]);
+
+  const fixedOverview = useMemo(() => {
+    const map = new Map<string, FixedItem>();
+
+    for (const r of remoteFixed) {
+      if (!isOnOrAfterNoticeCutoff(r.when)) continue;
+      if (r.zone !== "tp" && r.zone !== "sl") continue;
+      if (!Number.isFinite(r.pnl)) continue;
+      map.set(r.key, {
+        key: r.key,
+        title: r.title,
+        when: r.when,
+        zone: r.zone,
+        pnl: r.pnl === 0 ? 0 : r.pnl,
+        kind: r.kind,
+        side: "long",
+        valuedAt: Number.NaN,
+      });
+    }
+
+    // Live freeze wins (fresher mark on this device)
+    for (const i of liveItems) {
+      map.set(i.key, i);
+    }
+
+    const items = [...map.values()].sort((a, b) => b.when - a.when);
     const profits = items.filter((i) => i.pnl > 0);
     const losses = items.filter((i) => i.pnl < 0);
     const flat = items.filter((i) => i.pnl === 0);
@@ -124,7 +191,7 @@ export function FixedPnlPanel({ mark, notices, paper }: Props) {
     const total = profitSum + lossSum;
 
     return { items, profits, losses, flat, profitSum, lossSum, total };
-  }, [notices, positions, mark, markOk]);
+  }, [liveItems, remoteFixed]);
 
   return (
     <section
@@ -174,7 +241,7 @@ export function FixedPnlPanel({ mark, notices, paper }: Props) {
 
       {fixedOverview.items.length === 0 ? (
         <p className="pnl__empty">
-          {markOk
+          {markOk || remoteFixed.length > 0
             ? "圏内固定中のシグナル・建玉はありません（11/30以降）"
             : "現在値の取得待ちです"}
         </p>
