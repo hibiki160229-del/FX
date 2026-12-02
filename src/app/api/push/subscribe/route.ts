@@ -45,7 +45,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const result = upsertPushSubscription(sub);
+    const result = await upsertPushSubscription(sub);
     if (!result.ok) {
       return NextResponse.json(
         { error: "endpoint_not_allowed", reason: result.reason },

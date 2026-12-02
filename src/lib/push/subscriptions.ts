@@ -1,5 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
-import path from "path";
+import { sql } from "@/lib/db";
 import {
   checkPushEndpoint,
   checkPushKeys,
@@ -15,13 +14,6 @@ export type StoredPushSubscription = {
   expirationTime?: number | null;
 };
 
-const DATA_DIR = path.join(process.cwd(), ".data");
-const FILE = path.join(DATA_DIR, "push-subscriptions.json");
-
-const g = globalThis as typeof globalThis & {
-  __enmyakuPushSubs?: StoredPushSubscription[];
-};
-
 function isValidStored(s: unknown): s is StoredPushSubscription {
   if (!s || typeof s !== "object") return false;
   const sub = s as StoredPushSubscription;
@@ -29,50 +21,36 @@ function isValidStored(s: unknown): s is StoredPushSubscription {
   return isAllowedPushEndpoint(sub.endpoint);
 }
 
-function load(): StoredPushSubscription[] {
-  if (g.__enmyakuPushSubs) return g.__enmyakuPushSubs;
-  try {
-    if (existsSync(FILE)) {
-      const raw = JSON.parse(
-        readFileSync(FILE, "utf8"),
-      ) as StoredPushSubscription[];
-      if (Array.isArray(raw)) {
-        const cleaned = raw.filter(isValidStored);
-        g.__enmyakuPushSubs = cleaned;
-        // Drop previously stored attacker endpoints on next boot
-        if (cleaned.length !== raw.length) save(cleaned);
-        return cleaned;
-      }
+function parsePayload(raw: unknown): StoredPushSubscription | null {
+  if (typeof raw === "string") {
+    try {
+      return parsePayload(JSON.parse(raw));
+    } catch {
+      return null;
     }
-  } catch {
-    // ignore
   }
-  g.__enmyakuPushSubs = [];
-  return g.__enmyakuPushSubs;
+  return isValidStored(raw) ? raw : null;
 }
 
-function save(list: StoredPushSubscription[]) {
-  g.__enmyakuPushSubs = list;
-  try {
-    mkdirSync(DATA_DIR, { recursive: true });
-    writeFileSync(FILE, JSON.stringify(list, null, 2), "utf8");
-  } catch {
-    // ignore
-  }
-}
-
-export function listPushSubscriptions(): StoredPushSubscription[] {
-  return load().filter(isValidStored);
+export async function listPushSubscriptions(): Promise<
+  StoredPushSubscription[]
+> {
+  const rows = await sql<{ payload: unknown }>(
+    `select payload from push_subscriptions`,
+  );
+  return rows
+    .map((r) => parsePayload(r.payload))
+    .filter((s): s is StoredPushSubscription => s != null);
 }
 
 export type UpsertResult =
   | { ok: true; count: number }
   | { ok: false; reason: string; count: number };
 
-export function upsertPushSubscription(
+export async function upsertPushSubscription(
   sub: StoredPushSubscription,
-): UpsertResult {
-  const count = listPushSubscriptions().length;
+): Promise<UpsertResult> {
+  const count = (await listPushSubscriptions()).length;
   const ep = checkPushEndpoint(sub?.endpoint);
   if (!ep.ok) return { ok: false, reason: ep.reason, count };
   if (!checkPushKeys(sub.keys ?? {})) {
@@ -88,21 +66,37 @@ export function upsertPushSubscription(
     expirationTime: sub.expirationTime ?? null,
   };
 
-  const list = load().filter((s) => s.endpoint !== normalized.endpoint);
-  list.push(normalized);
+  await sql(
+    `insert into push_subscriptions (endpoint, payload, updated_at_ms)
+     values ($1, $2::jsonb, $3)
+     on conflict (endpoint) do update set
+       payload = excluded.payload,
+       updated_at_ms = excluded.updated_at_ms`,
+    [normalized.endpoint, JSON.stringify(normalized), Date.now()],
+  );
+
   // Cap to avoid unbounded growth on a personal app
-  const next = list.filter(isValidStored).slice(-40);
-  save(next);
+  await sql(
+    `delete from push_subscriptions
+     where endpoint not in (
+       select endpoint from push_subscriptions
+       order by updated_at_ms desc
+       limit 40
+     )`,
+  );
+
+  const next = await listPushSubscriptions();
   return { ok: true, count: next.length };
 }
 
-export function removePushSubscription(endpoint: string): number {
+export async function removePushSubscription(
+  endpoint: string,
+): Promise<number> {
   if (typeof endpoint !== "string" || !endpoint) {
-    return listPushSubscriptions().length;
+    return (await listPushSubscriptions()).length;
   }
   const ep = checkPushEndpoint(endpoint);
   const target = ep.ok ? ep.endpoint : endpoint;
-  const next = load().filter((s) => s.endpoint !== target);
-  save(next);
-  return next.length;
+  await sql(`delete from push_subscriptions where endpoint = $1`, [target]);
+  return (await listPushSubscriptions()).length;
 }

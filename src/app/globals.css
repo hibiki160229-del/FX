@@ -1199,6 +1199,19 @@ a {
   gap: 0.4rem;
 }
 
+.notices__sync {
+  margin: 0 0 0.75rem;
+  padding: 0.55rem 0.7rem;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  border-radius: 6px;
+}
+
+.notices__sync--warn {
+  color: #3b2a12;
+  background: rgba(245, 196, 110, 0.92);
+}
+
 .notices__lead {
   margin: 0 0 1rem;
   font-size: 0.86rem;

@@ -19,6 +19,7 @@ export {
   markAnnouncedServer,
   prependServerNotice,
   shouldAnnounceServer,
+  upsertServerNotices,
   type ServerSignalNotice,
 } from "./server-notices";
 export {

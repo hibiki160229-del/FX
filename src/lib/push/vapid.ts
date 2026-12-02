@@ -1,5 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from "fs";
-import path from "path";
+import { sql } from "@/lib/db";
 import * as webpush from "web-push";
 
 export type VapidKeys = {
@@ -8,11 +7,9 @@ export type VapidKeys = {
   subject: string;
 };
 
-const DATA_DIR = path.join(process.cwd(), ".data");
-const VAPID_FILE = path.join(DATA_DIR, "vapid.json");
-
 const g = globalThis as typeof globalThis & {
   __enmyakuVapid?: VapidKeys;
+  __enmyakuVapidLoading?: Promise<VapidKeys>;
 };
 
 function fromEnv(): VapidKeys | null {
@@ -26,34 +23,65 @@ function fromEnv(): VapidKeys | null {
   };
 }
 
-function fromDisk(): VapidKeys | null {
-  try {
-    if (!existsSync(VAPID_FILE)) return null;
-    const raw = JSON.parse(readFileSync(VAPID_FILE, "utf8")) as VapidKeys;
-    if (raw?.publicKey && raw?.privateKey) {
-      return {
-        publicKey: raw.publicKey,
-        privateKey: raw.privateKey,
-        subject: raw.subject || "mailto:enmyaku@localhost",
-      };
-    }
-  } catch {
-    // ignore
-  }
-  return null;
+function apply(keys: VapidKeys): VapidKeys {
+  g.__enmyakuVapid = keys;
+  webpush.setVapidDetails(keys.subject, keys.publicKey, keys.privateKey);
+  return keys;
 }
 
-function persist(keys: VapidKeys) {
-  try {
-    mkdirSync(DATA_DIR, { recursive: true });
-    writeFileSync(VAPID_FILE, JSON.stringify(keys, null, 2), "utf8");
-  } catch {
-    // ephemeral hosts may refuse writes
+async function loadOrCreate(): Promise<VapidKeys> {
+  const env = fromEnv();
+  if (env) return apply(env);
+
+  const rows = await sql<{
+    public_key: string;
+    private_key: string;
+    subject: string;
+  }>(
+    `select public_key, private_key, subject from vapid_keys where id = 1 limit 1`,
+  );
+  const row = rows[0];
+  if (row?.public_key && row?.private_key) {
+    return apply({
+      publicKey: row.public_key,
+      privateKey: row.private_key,
+      subject: row.subject || "mailto:enmyaku@localhost",
+    });
   }
+
+  const generated = webpush.generateVAPIDKeys();
+  const next: VapidKeys = {
+    publicKey: generated.publicKey,
+    privateKey: generated.privateKey,
+    subject: process.env.VAPID_SUBJECT?.trim() || "mailto:enmyaku@localhost",
+  };
+  await sql(
+    `insert into vapid_keys (id, public_key, private_key, subject, updated_at_ms)
+     values (1, $1, $2, $3, $4)
+     on conflict (id) do nothing`,
+    [next.publicKey, next.privateKey, next.subject, Date.now()],
+  );
+  // Re-read in case another instance won the insert
+  const again = await sql<{
+    public_key: string;
+    private_key: string;
+    subject: string;
+  }>(
+    `select public_key, private_key, subject from vapid_keys where id = 1 limit 1`,
+  );
+  const stable = again[0];
+  if (stable?.public_key && stable?.private_key) {
+    return apply({
+      publicKey: stable.public_key,
+      privateKey: stable.private_key,
+      subject: stable.subject || next.subject,
+    });
+  }
+  return apply(next);
 }
 
-/** Resolve VAPID keys (env → disk → generate). Configures web-push. */
-export function getVapidKeys(): VapidKeys {
+/** Resolve VAPID keys (env → DB → generate). Configures web-push. */
+export async function getVapidKeys(): Promise<VapidKeys> {
   if (g.__enmyakuVapid) {
     webpush.setVapidDetails(
       g.__enmyakuVapid.subject,
@@ -62,19 +90,10 @@ export function getVapidKeys(): VapidKeys {
     );
     return g.__enmyakuVapid;
   }
-
-  const keys = fromEnv() ?? fromDisk() ?? (() => {
-    const generated = webpush.generateVAPIDKeys();
-    const next: VapidKeys = {
-      publicKey: generated.publicKey,
-      privateKey: generated.privateKey,
-      subject: process.env.VAPID_SUBJECT?.trim() || "mailto:enmyaku@localhost",
-    };
-    persist(next);
-    return next;
-  })();
-
-  g.__enmyakuVapid = keys;
-  webpush.setVapidDetails(keys.subject, keys.publicKey, keys.privateKey);
-  return keys;
+  if (!g.__enmyakuVapidLoading) {
+    g.__enmyakuVapidLoading = loadOrCreate().finally(() => {
+      g.__enmyakuVapidLoading = undefined;
+    });
+  }
+  return g.__enmyakuVapidLoading;
 }

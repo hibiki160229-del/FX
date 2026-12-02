@@ -54,7 +54,7 @@ function parseRows(raw: unknown): FixedPnlSnapshot[] {
 /** Phone/PC share frozen 固定仮損益 rows (yen) — localStorage alone is per-device. */
 export async function GET() {
   return NextResponse.json({
-    items: listFixedPnlSnapshots(),
+    items: await listFixedPnlSnapshots(),
     asOf: Date.now(),
   });
 }
@@ -83,7 +83,7 @@ export async function POST(req: Request) {
     if (items.length === 0) {
       return NextResponse.json({ error: "invalid_items" }, { status: 400 });
     }
-    const result = upsertFixedPnlSnapshots(items);
+    const result = await upsertFixedPnlSnapshots(items);
     return NextResponse.json({ ok: true, ...result });
   } catch {
     return NextResponse.json({ error: "bad_request" }, { status: 400 });

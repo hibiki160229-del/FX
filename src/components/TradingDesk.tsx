@@ -18,6 +18,7 @@ import { buildEntryAlerts, type EntryAlert } from "@/lib/alerts";
 import { loadSignalRuleSet } from "@/lib/analysis";
 import type { OhlcvPayload } from "@/lib/data/fetch-ohlcv";
 import type { LiveQuote, ProviderStatus } from "@/lib/providers/types";
+import { fetchApiJson } from "@/lib/client/api-json";
 import {
   clearNotices,
   filterNoticesFromCutoff,
@@ -119,10 +120,14 @@ export function TradingDesk({ initial }: Props) {
   const [deskFlash, setDeskFlash] = useState<string | null>(null);
   const [notices, setNotices] = useState<SignalNotice[]>([]);
   const [remoteFixed, setRemoteFixed] = useState<FixedPnlRemoteRow[]>([]);
+  const [noticeSync, setNoticeSync] = useState<
+    "idle" | "ok" | "auth" | "error"
+  >("idle");
   const [multiTfHints, setMultiTfHints] = useState<SignalHint[]>([]);
   const [multiTfAlerts, setMultiTfAlerts] = useState<EntryAlert[]>([]);
   const inFlight = useRef(false);
   const autoCloseKey = useRef("");
+  const uploadedLocalNotices = useRef(false);
 
   useEffect(() => {
     setPaper(loadPaperState());
@@ -131,26 +136,69 @@ export function TradingDesk({ initial }: Props) {
   }, []);
 
   // Pull server お知らせ + fixed PnL (cross-device; localStorage is per-browser).
+  // Also push this device's local feed once so phone can catch up after deploy.
   useEffect(() => {
     let cancelled = false;
 
+    const uploadLocal = async (local: SignalNotice[]) => {
+      if (uploadedLocalNotices.current || local.length === 0) return;
+      uploadedLocalNotices.current = true;
+      const result = await fetchApiJson<{ ok?: boolean }>(
+        "/api/signals/notice",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            syncOnly: true,
+            alerts: local.map((n) => ({
+              id: n.id,
+              side: n.side,
+              labelJa: n.labelJa,
+              title: n.title,
+              entryPrice: n.entryPrice,
+              takeProfit: n.takeProfit,
+              stopLoss: n.stopLoss,
+              rewardR: n.rewardR,
+              strength: n.strength,
+              reasons: n.reasons,
+              at: n.at,
+              receivedAt: n.receivedAt,
+              risk: Math.abs(n.entryPrice - n.stopLoss) || 1,
+            })),
+          }),
+        },
+      );
+      if (!result.ok && result.reason === "auth_required") {
+        setNoticeSync("auth");
+      }
+    };
+
     const sync = async () => {
-      try {
-        const res = await fetch("/api/signals/recent", { cache: "no-store" });
-        if (!res.ok || cancelled) return;
-        const json = (await res.json()) as {
-          notices: SignalNotice[];
-          fixedPnl?: FixedPnlRemoteRow[];
-        };
-        setNotices((prev) => {
-          const { items, added } = mergeRemoteNotices(prev, json.notices ?? []);
-          return added > 0 ? items : prev;
-        });
-        if (Array.isArray(json.fixedPnl)) {
-          setRemoteFixed(json.fixedPnl);
-        }
-      } catch {
-        // ignore
+      const local = loadNotices();
+      await uploadLocal(local);
+      if (cancelled) return;
+
+      const result = await fetchApiJson<{
+        notices: SignalNotice[];
+        fixedPnl?: FixedPnlRemoteRow[];
+      }>("/api/signals/recent", { cache: "no-store" });
+      if (cancelled) return;
+      if (!result.ok) {
+        setNoticeSync(
+          result.reason === "auth_required" ? "auth" : "error",
+        );
+        return;
+      }
+      setNoticeSync("ok");
+      setNotices((prev) => {
+        const { items, added } = mergeRemoteNotices(
+          prev,
+          result.data.notices ?? [],
+        );
+        return added > 0 ? items : prev;
+      });
+      if (Array.isArray(result.data.fixedPnl)) {
+        setRemoteFixed(result.data.fixedPnl);
       }
     };
 
@@ -592,6 +640,7 @@ export function TradingDesk({ initial }: Props) {
         <NoticeFeed
           items={notices}
           unread={noticeUnread}
+          syncState={noticeSync}
           onMarkAllRead={() => setNotices(markAllNoticesRead(notices))}
           onClear={() => setNotices(clearNotices())}
           onTrade={tradeFromNotice}

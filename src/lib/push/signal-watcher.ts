@@ -70,7 +70,7 @@ export async function tickSignalWatch(): Promise<{
       markAnnouncedServer(alertKey);
       markAnnouncedServer(sideKey);
 
-      prependServerNotice(alert);
+      await prependServerNotice(alert);
       fired += 1;
 
       const result = await sendPushToAll({

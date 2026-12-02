@@ -5,9 +5,13 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  const [notices, fixedPnl] = await Promise.all([
+    listServerNotices(),
+    listFixedPnlSnapshots(),
+  ]);
   return NextResponse.json({
-    notices: listServerNotices(),
-    fixedPnl: listFixedPnlSnapshots(),
+    notices,
+    fixedPnl,
     asOf: Date.now(),
   });
 }
