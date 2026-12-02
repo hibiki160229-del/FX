@@ -1,7 +1,9 @@
 export {
   FIXED_PNL_FROM_MS,
   NOTICE_FEED_FROM_MS,
+  NOTICE_RECENT_WINDOW_MS,
   filterNoticesFromCutoff,
+  filterNoticesRecent,
   isOnOrAfterNoticeCutoff,
 } from "./cutoff";
 export {
