@@ -5,7 +5,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const keys = getVapidKeys();
+  const keys = await getVapidKeys();
   return NextResponse.json({
     publicKey: keys.publicKey,
   });

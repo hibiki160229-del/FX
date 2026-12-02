@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApiJson } from "@/lib/client/api-json";
 import {
   FIXED_PNL_FROM_MS,
   isOnOrAfterNoticeCutoff,
@@ -151,11 +152,11 @@ export function FixedPnlPanel({ mark, notices, paper, remoteFixed = [] }: Props)
     const sig = JSON.stringify(payload);
     if (sig === lastPublish.current) return;
     lastPublish.current = sig;
-    void fetch("/api/pnl/fixed", {
+    void fetchApiJson("/api/pnl/fixed", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ items: payload }),
-    }).catch(() => {});
+    });
   }, [liveItems]);
 
   const fixedOverview = useMemo(() => {

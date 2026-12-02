@@ -7,6 +7,7 @@ import {
   hasServerNotice,
   prependServerNotice,
   sendPushToAll,
+  upsertServerNotices,
 } from "@/lib/push";
 import { NextResponse } from "next/server";
 
@@ -15,6 +16,8 @@ export const dynamic = "force-dynamic";
 
 const LIMIT = 30;
 const WINDOW_MS = 60_000;
+const SYNC_LIMIT = 12;
+const SYNC_WINDOW_MS = 60_000;
 
 function parseAlert(raw: unknown): EntryAlert | null {
   if (!raw || typeof raw !== "object") return null;
@@ -73,12 +76,105 @@ function parseAlert(raw: unknown): EntryAlert | null {
   };
 }
 
+type SyncNotice = {
+  id: string;
+  side: "long" | "short";
+  labelJa: "買い" | "売り";
+  title: string;
+  entryPrice: number;
+  takeProfit: number;
+  stopLoss: number;
+  rewardR: number;
+  strength: number;
+  reasons: string[];
+  at: number;
+  receivedAt?: number;
+};
+
+function parseSyncNotice(raw: unknown): SyncNotice | null {
+  const alert = parseAlert({
+    ...(raw && typeof raw === "object" ? raw : {}),
+    risk:
+      raw && typeof raw === "object" && "risk" in raw
+        ? (raw as { risk: unknown }).risk
+        : 1,
+    signalIds:
+      raw && typeof raw === "object" && "signalIds" in raw
+        ? (raw as { signalIds: unknown }).signalIds
+        : [],
+    method:
+      raw && typeof raw === "object" && "method" in raw
+        ? (raw as { method: unknown }).method
+        : "pct",
+    atr:
+      raw && typeof raw === "object" && "atr" in raw
+        ? (raw as { atr: unknown }).atr
+        : null,
+  });
+  if (!alert) return null;
+  const receivedAt =
+    raw && typeof raw === "object" && "receivedAt" in raw
+      ? Number((raw as { receivedAt: unknown }).receivedAt)
+      : undefined;
+  return {
+    id: alert.id,
+    side: alert.side,
+    labelJa: alert.labelJa,
+    title: alert.title,
+    entryPrice: alert.entryPrice,
+    takeProfit: alert.takeProfit,
+    stopLoss: alert.stopLoss,
+    rewardR: alert.rewardR,
+    strength: alert.strength,
+    reasons: alert.reasons,
+    at: alert.at,
+    receivedAt: Number.isFinite(receivedAt) ? receivedAt : undefined,
+  };
+}
+
 /**
  * PC desk announces → persist server お知らせ + Web Push so phone NoticeFeed
  * / push receive the same event (localStorage alone is per-device).
+ *
+ * Also accepts `{ alerts, syncOnly: true }` to upload an existing PC feed
+ * without firing push (catch-up after deploy / first phone open).
  */
 export async function POST(req: Request) {
   try {
+    const body = (await req.json()) as {
+      alert?: unknown;
+      alerts?: unknown;
+      syncOnly?: boolean;
+    };
+
+    if (body.syncOnly === true && Array.isArray(body.alerts)) {
+      const rl = takeRateLimit(
+        `notice-sync:${clientKeyFromRequest(req)}`,
+        SYNC_LIMIT,
+        SYNC_WINDOW_MS,
+      );
+      if (!rl.allowed) {
+        return NextResponse.json(
+          { error: "rate_limited" },
+          {
+            status: 429,
+            headers: {
+              "Retry-After": String(Math.ceil(rl.retryAfterMs / 1000) || 1),
+            },
+          },
+        );
+      }
+      const parsed = body.alerts
+        .slice(0, 40)
+        .map(parseSyncNotice)
+        .filter((n): n is SyncNotice => n != null);
+      if (parsed.length === 0) {
+        return NextResponse.json({ error: "invalid_alerts" }, { status: 400 });
+      }
+      const result = await upsertServerNotices(parsed);
+      return NextResponse.json({ ok: true, syncOnly: true, ...result });
+    }
+
     const rl = takeRateLimit(
       `notice-pub:${clientKeyFromRequest(req)}`,
       LIMIT,
@@ -96,15 +192,14 @@ export async function POST(req: Request) {
       );
     }
 
-    const body = (await req.json()) as { alert?: unknown };
     const alert = parseAlert(body.alert);
     if (!alert) {
       return NextResponse.json({ error: "invalid_alert" }, { status: 400 });
     }
 
-    const already = hasServerNotice(alert.id);
+    const already = await hasServerNotice(alert.id);
     if (!already) {
-      prependServerNotice(alert);
+      await prependServerNotice(alert);
       const push = await sendPushToAll({
         title: `円脈 — ${alert.labelJa}エントリー`,
         body: `入 ${alert.entryPrice.toFixed(3)} / 利確 ${alert.takeProfit.toFixed(3)} / 損切 ${alert.stopLoss.toFixed(3)}（${alert.rewardR}R）`,

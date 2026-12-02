@@ -1,7 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
-import path from "path";
 import type { EntryAlert } from "@/lib/alerts";
 import { ENTRY_ALERT_COOLDOWN_MS } from "@/lib/alerts";
+import { sql } from "@/lib/db";
 
 export type ServerSignalNotice = {
   id: string;
@@ -19,13 +18,9 @@ export type ServerSignalNotice = {
 };
 
 const MAX = 40;
-const DATA_DIR = path.join(process.cwd(), ".data");
-const FILE = path.join(DATA_DIR, "server-notices.json");
 
 const g = globalThis as typeof globalThis & {
-  __enmyakuServerNotices?: ServerSignalNotice[];
   __enmyakuPushCooldown?: Map<string, number>;
-  __enmyakuServerNoticesLoaded?: boolean;
 };
 
 function isValidNotice(n: unknown): n is ServerSignalNotice {
@@ -51,33 +46,15 @@ function isValidNotice(n: unknown): n is ServerSignalNotice {
   );
 }
 
-function loadFromDisk(): ServerSignalNotice[] {
-  try {
-    if (!existsSync(FILE)) return [];
-    const raw = JSON.parse(readFileSync(FILE, "utf8")) as unknown;
-    if (!Array.isArray(raw)) return [];
-    return raw.filter(isValidNotice).slice(0, MAX);
-  } catch {
-    return [];
+function parsePayload(raw: unknown): ServerSignalNotice | null {
+  if (typeof raw === "string") {
+    try {
+      return parsePayload(JSON.parse(raw));
+    } catch {
+      return null;
+    }
   }
-}
-
-function persist(list: ServerSignalNotice[]) {
-  try {
-    mkdirSync(DATA_DIR, { recursive: true });
-    writeFileSync(FILE, JSON.stringify(list.slice(0, MAX), null, 2), "utf8");
-  } catch {
-    // ephemeral hosts may refuse writes
-  }
-}
-
-function notices(): ServerSignalNotice[] {
-  if (!g.__enmyakuServerNoticesLoaded) {
-    g.__enmyakuServerNotices = loadFromDisk();
-    g.__enmyakuServerNoticesLoaded = true;
-  }
-  if (!g.__enmyakuServerNotices) g.__enmyakuServerNotices = [];
-  return g.__enmyakuServerNotices;
+  return isValidNotice(raw) ? raw : null;
 }
 
 function cooldown(): Map<string, number> {
@@ -85,8 +62,16 @@ function cooldown(): Map<string, number> {
   return g.__enmyakuPushCooldown;
 }
 
-export function listServerNotices(): ServerSignalNotice[] {
-  return [...notices()];
+export async function listServerNotices(): Promise<ServerSignalNotice[]> {
+  const rows = await sql<{ payload: unknown }>(
+    `select payload from server_notices
+     order by received_at_ms desc
+     limit $1`,
+    [MAX],
+  );
+  return rows
+    .map((r) => parsePayload(r.payload))
+    .filter((n): n is ServerSignalNotice => n != null);
 }
 
 export function canAnnounceServer(key: string, now = Date.now()): boolean {
@@ -112,7 +97,17 @@ export function shouldAnnounceServer(
   return true;
 }
 
-export function prependServerNotice(alert: EntryAlert): ServerSignalNotice {
+export async function hasServerNotice(id: string): Promise<boolean> {
+  const rows = await sql<{ id: string }>(
+    `select id from server_notices where id = $1 limit 1`,
+    [id],
+  );
+  return rows.length > 0;
+}
+
+export async function prependServerNotice(
+  alert: EntryAlert,
+): Promise<ServerSignalNotice> {
   const item: ServerSignalNotice = {
     id: alert.id,
     side: alert.side,
@@ -127,14 +122,85 @@ export function prependServerNotice(alert: EntryAlert): ServerSignalNotice {
     at: alert.at,
     receivedAt: Date.now(),
   };
-  const list = notices();
-  const next = [item, ...list.filter((n) => n.id !== item.id)].slice(0, MAX);
-  g.__enmyakuServerNotices = next;
-  persist(next);
+  await sql(
+    `insert into server_notices (id, payload, received_at_ms)
+     values ($1, $2::jsonb, $3)
+     on conflict (id) do update set
+       payload = excluded.payload,
+       received_at_ms = excluded.received_at_ms`,
+    [item.id, JSON.stringify(item), item.receivedAt],
+  );
+  // Cap table size
+  await sql(
+    `delete from server_notices
+     where id not in (
+       select id from server_notices
+       order by received_at_ms desc
+       limit $1
+     )`,
+    [MAX],
+  );
   return item;
 }
 
-/** True when this id was newly inserted (not already present). */
-export function hasServerNotice(id: string): boolean {
-  return notices().some((n) => n.id === id);
+/**
+ * Upsert many notices without changing receivedAt when already present.
+ * Used when PC uploads its localStorage feed so phone can catch up.
+ */
+export async function upsertServerNotices(
+  alerts: Array<{
+    id: string;
+    side: "long" | "short";
+    labelJa: "買い" | "売り";
+    title: string;
+    entryPrice: number;
+    takeProfit: number;
+    stopLoss: number;
+    rewardR: number;
+    strength: number;
+    reasons: string[];
+    at: number;
+    receivedAt?: number;
+  }>,
+): Promise<{ upserted: number; total: number }> {
+  let upserted = 0;
+  for (const alert of alerts.slice(0, MAX)) {
+    const exists = await hasServerNotice(alert.id);
+    if (exists) continue;
+    const item: ServerSignalNotice = {
+      id: alert.id,
+      side: alert.side,
+      labelJa: alert.labelJa,
+      title: alert.title,
+      entryPrice: alert.entryPrice,
+      takeProfit: alert.takeProfit,
+      stopLoss: alert.stopLoss,
+      rewardR: alert.rewardR,
+      strength: alert.strength,
+      reasons: alert.reasons,
+      at: alert.at,
+      receivedAt:
+        typeof alert.receivedAt === "number" && Number.isFinite(alert.receivedAt)
+          ? alert.receivedAt
+          : Date.now(),
+    };
+    await sql(
+      `insert into server_notices (id, payload, received_at_ms)
+       values ($1, $2::jsonb, $3)
+       on conflict (id) do nothing`,
+      [item.id, JSON.stringify(item), item.receivedAt],
+    );
+    upserted += 1;
+  }
+  await sql(
+    `delete from server_notices
+     where id not in (
+       select id from server_notices
+       order by received_at_ms desc
+       limit $1
+     )`,
+    [MAX],
+  );
+  const total = (await listServerNotices()).length;
+  return { upserted, total };
 }

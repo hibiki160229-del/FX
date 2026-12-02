@@ -10,6 +10,8 @@ import { useMemo } from "react";
 type Props = {
   items: SignalNotice[];
   unread: number;
+  /** Cross-device sync health (PC↔phone via /api/signals/recent). */
+  syncState?: "idle" | "ok" | "auth" | "error";
   onMarkAllRead: () => void;
   onClear: () => void;
   onTrade?: (notice: SignalNotice) => void;
@@ -62,6 +64,7 @@ export function noticeAsAlert(n: SignalNotice): EntryAlert {
 export function NoticeFeed({
   items,
   unread,
+  syncState = "idle",
   onMarkAllRead,
   onClear,
   onTrade,
@@ -106,14 +109,28 @@ export function NoticeFeed({
 
       <p className="notices__lead">
         買い・売りシグナル（エントリー／利確／損切）が届くたびにここに残ります。
-        2026年11月30日（Asia/Tokyo）以降のみ表示します。
+        2026年11月30日（Asia/Tokyo）以降のみ表示します。PCとスマホで共有されます。
       </p>
+
+      {syncState === "auth" ? (
+        <p className="notices__sync notices__sync--warn" role="status">
+          ログインセッションが切れているため共有できません。同じ Cursor
+          アカウントで開き直してください。
+        </p>
+      ) : null}
+      {syncState === "error" ? (
+        <p className="notices__sync notices__sync--warn" role="status">
+          サーバー同期に失敗しました。通信を確認して画面を再読み込みしてください。
+        </p>
+      ) : null}
 
       {list.length === 0 ? (
         <p className="notices__empty">
           {items.length > 0
             ? "11/30以降のお知らせはまだありません"
-            : "まだお知らせはありません"}
+            : syncState === "ok"
+              ? "まだお知らせはありません（サーバー同期済み）"
+              : "まだお知らせはありません"}
         </p>
       ) : (
         <ul className="notices__list">

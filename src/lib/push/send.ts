@@ -18,9 +18,9 @@ export async function sendPushToAll(payload: PushPayload): Promise<{
   sent: number;
   failed: number;
 }> {
-  getVapidKeys();
+  await getVapidKeys();
   // Defense in depth: never outbound to non-allowlisted hosts
-  const subs = listPushSubscriptions().filter((s) =>
+  const subs = (await listPushSubscriptions()).filter((s) =>
     isAllowedPushEndpoint(s.endpoint),
   );
   if (subs.length === 0) return { sent: 0, failed: 0 };
@@ -38,7 +38,7 @@ export async function sendPushToAll(payload: PushPayload): Promise<{
   await Promise.all(
     subs.map(async (sub: StoredPushSubscription) => {
       if (!isAllowedPushEndpoint(sub.endpoint)) {
-        removePushSubscription(sub.endpoint);
+        await removePushSubscription(sub.endpoint);
         failed += 1;
         return;
       }
@@ -56,7 +56,7 @@ export async function sendPushToAll(payload: PushPayload): Promise<{
             : 0;
         // Gone / expired subscription
         if (status === 404 || status === 410) {
-          removePushSubscription(sub.endpoint);
+          await removePushSubscription(sub.endpoint);
         }
       }
     }),

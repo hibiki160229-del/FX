@@ -1,5 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
-import path from "path";
+import { sql } from "@/lib/db";
 
 /** Cross-device snapshot of a circle-fixed paper PnL row. */
 export type FixedPnlSnapshot = {
@@ -15,13 +14,6 @@ export type FixedPnlSnapshot = {
 };
 
 const MAX = 60;
-const DATA_DIR = path.join(process.cwd(), ".data");
-const FILE = path.join(DATA_DIR, "fixed-pnl.json");
-
-const g = globalThis as typeof globalThis & {
-  __enmyakuFixedPnl?: FixedPnlSnapshot[];
-  __enmyakuFixedPnlLoaded?: boolean;
-};
 
 function isValid(row: unknown): row is FixedPnlSnapshot {
   if (!row || typeof row !== "object") return false;
@@ -39,45 +31,35 @@ function isValid(row: unknown): row is FixedPnlSnapshot {
   );
 }
 
-function loadFromDisk(): FixedPnlSnapshot[] {
-  try {
-    if (!existsSync(FILE)) return [];
-    const raw = JSON.parse(readFileSync(FILE, "utf8")) as unknown;
-    if (!Array.isArray(raw)) return [];
-    return raw.filter(isValid).slice(0, MAX);
-  } catch {
-    return [];
+function parsePayload(raw: unknown): FixedPnlSnapshot | null {
+  if (typeof raw === "string") {
+    try {
+      return parsePayload(JSON.parse(raw));
+    } catch {
+      return null;
+    }
   }
+  return isValid(raw) ? raw : null;
 }
 
-function persist(list: FixedPnlSnapshot[]) {
-  try {
-    mkdirSync(DATA_DIR, { recursive: true });
-    writeFileSync(FILE, JSON.stringify(list.slice(0, MAX), null, 2), "utf8");
-  } catch {
-    // ephemeral FS
-  }
+export async function listFixedPnlSnapshots(): Promise<FixedPnlSnapshot[]> {
+  const rows = await sql<{ payload: unknown }>(
+    `select payload from fixed_pnl_snapshots
+     order by when_ms desc
+     limit $1`,
+    [MAX],
+  );
+  return rows
+    .map((r) => parsePayload(r.payload))
+    .filter((n): n is FixedPnlSnapshot => n != null)
+    .sort((a, b) => b.when - a.when);
 }
 
-function rows(): FixedPnlSnapshot[] {
-  if (!g.__enmyakuFixedPnlLoaded) {
-    g.__enmyakuFixedPnl = loadFromDisk();
-    g.__enmyakuFixedPnlLoaded = true;
-  }
-  if (!g.__enmyakuFixedPnl) g.__enmyakuFixedPnl = [];
-  return g.__enmyakuFixedPnl;
-}
-
-export function listFixedPnlSnapshots(): FixedPnlSnapshot[] {
-  return [...rows()].sort((a, b) => b.when - a.when);
-}
-
-export function upsertFixedPnlSnapshots(
+export async function upsertFixedPnlSnapshots(
   incoming: FixedPnlSnapshot[],
-): { count: number; upserted: number } {
-  const map = new Map(rows().map((r) => [r.key, r]));
-  let upserted = 0;
+): Promise<{ count: number; upserted: number }> {
   const now = Date.now();
+  let upserted = 0;
   for (const raw of incoming) {
     if (!isValid(raw)) continue;
     const next: FixedPnlSnapshot = {
@@ -85,7 +67,11 @@ export function upsertFixedPnlSnapshots(
       updatedAt: now,
       pnl: raw.pnl === 0 ? 0 : raw.pnl,
     };
-    const prev = map.get(next.key);
+    const prevRows = await sql<{ payload: unknown }>(
+      `select payload from fixed_pnl_snapshots where key = $1 limit 1`,
+      [next.key],
+    );
+    const prev = prevRows[0] ? parsePayload(prevRows[0].payload) : null;
     if (
       !prev ||
       prev.pnl !== next.pnl ||
@@ -94,12 +80,25 @@ export function upsertFixedPnlSnapshots(
     ) {
       upserted += 1;
     }
-    map.set(next.key, next);
+    await sql(
+      `insert into fixed_pnl_snapshots (key, payload, when_ms, updated_at_ms)
+       values ($1, $2::jsonb, $3, $4)
+       on conflict (key) do update set
+         payload = excluded.payload,
+         when_ms = excluded.when_ms,
+         updated_at_ms = excluded.updated_at_ms`,
+      [next.key, JSON.stringify(next), next.when, next.updatedAt],
+    );
   }
-  const list = [...map.values()]
-    .sort((a, b) => b.when - a.when)
-    .slice(0, MAX);
-  g.__enmyakuFixedPnl = list;
-  persist(list);
+  await sql(
+    `delete from fixed_pnl_snapshots
+     where key not in (
+       select key from fixed_pnl_snapshots
+       order by when_ms desc
+       limit $1
+     )`,
+    [MAX],
+  );
+  const list = await listFixedPnlSnapshots();
   return { count: list.length, upserted };
 }
