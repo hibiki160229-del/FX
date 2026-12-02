@@ -1124,7 +1124,7 @@ a {
   color: var(--gold-soft);
 }
 
-/* —— お知らせ + 固定仮損益 stack (always visible, even when empty) —— */
+/* —— お知らせ + シグナル仮損益 + 固定仮損益 stack —— */
 .desk__notices-stack {
   position: relative;
   z-index: 1;
@@ -1147,16 +1147,84 @@ a {
   min-height: 7.5rem;
 }
 
-/* 固定仮損益 — sit directly under お知らせ */
+/* シグナル仮損益 — under お知らせ, above 固定仮損益 */
+.pnl--signal-near-notices {
+  margin: 0;
+  padding: 0.85rem 0 0.55rem;
+  border-top: 1px solid rgba(158, 196, 210, 0.12);
+  min-height: 7.5rem;
+}
+
+.pnl--signal-near-notices .pnl__title,
+.pnl--fixed-near-notices .pnl__title {
+  font-size: 1.2rem;
+}
+
+/* 固定仮損益 — under シグナル仮損益; history behind ＋ */
 .pnl--fixed-near-notices {
   margin: 0;
   padding: 0.85rem 0 0.45rem;
   border-top: 1px solid rgba(158, 196, 210, 0.12);
+  min-height: 8.5rem;
+}
+
+.pnl--fixed-near-notices.is-history-open {
   min-height: 10rem;
 }
 
-.pnl--fixed-near-notices .pnl__title {
+.pnl__head--with-toggle {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: start;
+  gap: 0.45rem 0.75rem;
+}
+
+.pnl__history-toggle {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: auto auto;
+  gap: 0.1rem 0.55rem;
+  align-items: center;
+  margin: 0;
+  padding: 0.35rem 0.55rem;
+  border: 1px solid rgba(158, 196, 210, 0.22);
+  border-radius: 0.35rem;
+  background: rgba(3, 24, 36, 0.55);
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  min-width: 9.5rem;
+}
+
+.pnl__history-toggle:hover {
+  border-color: rgba(196, 168, 110, 0.45);
+}
+
+.pnl__history-toggle-label {
+  grid-column: 1;
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  color: rgba(232, 240, 242, 0.72);
+}
+
+.pnl__history-toggle-peek {
+  grid-column: 1;
+  font-size: 0.72rem;
+  color: rgba(232, 240, 242, 0.45);
+  line-height: 1.4;
+}
+
+.pnl__history-toggle-mark {
+  grid-column: 2;
+  grid-row: 1 / span 2;
   font-size: 1.2rem;
+  line-height: 1;
+  color: rgba(196, 168, 110, 0.85);
+}
+
+.pnl__fixed-history {
+  margin-top: 0.75rem;
+  animation: fadeSlide 0.35s ease-out both;
 }
 
 .notices__head {

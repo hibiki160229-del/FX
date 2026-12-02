@@ -8,7 +8,7 @@ import {
 } from "@/lib/notices";
 import { isUsableMark, zoneAwarePnl, type LevelZone } from "@/lib/paper/pnl";
 import type { PaperState } from "@/lib/types";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 const REF_LOTS = 1;
 
@@ -75,13 +75,16 @@ type FixedItem = {
 };
 
 /**
- * Always mounts the 固定仮損益 shell under お知らせ.
+ * Always mounts the 固定仮損益 shell under シグナル仮損益.
+ * Summary stays visible; history 一覧 expands via ＋.
  * Live freeze from notices/paper + shared server snapshots (cross-device 額).
  */
 export function FixedPnlPanel({ mark, notices, paper, remoteFixed = [] }: Props) {
   const markOk = isUsableMark(mark);
   const positions = useMemo(() => paper?.positions ?? [], [paper]);
   const lastPublish = useRef("");
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const historyPanelId = useId();
 
   const liveItems = useMemo(() => {
     const items: FixedItem[] = [];
@@ -194,18 +197,41 @@ export function FixedPnlPanel({ mark, notices, paper, remoteFixed = [] }: Props)
     return { items, profits, losses, flat, profitSum, lossSum, total };
   }, [liveItems, remoteFixed]);
 
+  const historySummary =
+    fixedOverview.items.length === 0
+      ? "履歴なし"
+      : `${fixedOverview.items.length} 件 · 合計 ${yen(fixedOverview.total)}`;
+
   return (
     <section
-      className="pnl pnl--fixed-near-notices"
+      className={`pnl pnl--fixed-near-notices${historyOpen ? " is-history-open" : ""}`}
       id="fixed-pnl"
       aria-label="固定仮損益"
     >
-      <header className="pnl__head">
+      <header className="pnl__head pnl__head--with-toggle">
         <h2 className="pnl__title">固定仮損益</h2>
+        <button
+          type="button"
+          className="pnl__history-toggle"
+          aria-expanded={historyOpen}
+          aria-controls={historyPanelId}
+          onClick={() => setHistoryOpen((v) => !v)}
+        >
+          <span className="pnl__history-toggle-label">
+            {historyOpen ? "履歴を閉じる" : "履歴一覧"}
+          </span>
+          {!historyOpen ? (
+            <span className="pnl__history-toggle-peek">{historySummary}</span>
+          ) : null}
+          <span className="pnl__history-toggle-mark" aria-hidden>
+            {historyOpen ? "−" : "＋"}
+          </span>
+        </button>
       </header>
       <p className="pnl__card-lead">
-        利確圏・損切圏ヒットで円建て固定したペーパー評価の一覧です（これ以上の値動きは反映しません）。
-        2026年11月30日（Asia/Tokyo）以降のシグナル・建玉のみ表示します（11/29以前は非表示）。
+        利確圏・損切圏ヒットで円建て固定したペーパー評価です（これ以上の値動きは反映しません）。
+        2026年11月30日（Asia/Tokyo）以降のシグナル・建玉のみ集計します（11/29以前は非表示）。
+        履歴は ＋ で開きます。
       </p>
 
       <div className="pnl__fixed-summary" role="group" aria-label="固定仮損益サマリー">
@@ -240,82 +266,92 @@ export function FixedPnlPanel({ mark, notices, paper, remoteFixed = [] }: Props)
         </div>
       </div>
 
-      {fixedOverview.items.length === 0 ? (
-        <p className="pnl__empty">
-          {markOk || remoteFixed.length > 0
-            ? "圏内固定中のシグナル・建玉はありません（11/30以降）"
-            : "現在値の取得待ちです"}
-        </p>
-      ) : (
-        <ul className="pnl__fixed-list">
-          {fixedOverview.profits.length > 0 ? (
-            <li className="pnl__fixed-group">
-              <h3 className="pnl__fixed-group-title is-up">利益</h3>
-              <ul className="pnl__list">
-                {fixedOverview.profits.map((item) => (
-                  <li key={item.key} className="pnl__row pnl__row--frozen">
-                    <div className="pnl__row-top">
-                      <span className="pnl__side pnl__side--neutral">
-                        {item.kind === "signal" ? "シグナル" : "建玉"} ·{" "}
-                        {zoneLabel(item.zone)}
-                      </span>
-                      <time className="pnl__when">{formatWhen(item.when)}</time>
-                    </div>
-                    <p className="pnl__row-title">{item.title}</p>
-                    <p className="pnl__amount is-up pnl__amount--frozen">
-                      固定仮損益 {yen(item.pnl)}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            </li>
-          ) : null}
-          {fixedOverview.losses.length > 0 ? (
-            <li className="pnl__fixed-group">
-              <h3 className="pnl__fixed-group-title is-down">損失</h3>
-              <ul className="pnl__list">
-                {fixedOverview.losses.map((item) => (
-                  <li key={item.key} className="pnl__row pnl__row--frozen">
-                    <div className="pnl__row-top">
-                      <span className="pnl__side pnl__side--neutral">
-                        {item.kind === "signal" ? "シグナル" : "建玉"} ·{" "}
-                        {zoneLabel(item.zone)}
-                      </span>
-                      <time className="pnl__when">{formatWhen(item.when)}</time>
-                    </div>
-                    <p className="pnl__row-title">{item.title}</p>
-                    <p className="pnl__amount is-down pnl__amount--frozen">
-                      固定仮損益 {yen(item.pnl)}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            </li>
-          ) : null}
-          {fixedOverview.flat.length > 0 ? (
-            <li className="pnl__fixed-group">
-              <h3 className="pnl__fixed-group-title">損益ゼロ</h3>
-              <ul className="pnl__list">
-                {fixedOverview.flat.map((item) => (
-                  <li key={item.key} className="pnl__row pnl__row--frozen">
-                    <div className="pnl__row-top">
-                      <span className="pnl__side pnl__side--neutral">
-                        {item.kind === "signal" ? "シグナル" : "建玉"} ·{" "}
-                        {zoneLabel(item.zone)}
-                      </span>
-                      <time className="pnl__when">{formatWhen(item.when)}</time>
-                    </div>
-                    <p className="pnl__row-title">{item.title}</p>
-                    <p className="pnl__amount pnl__amount--frozen">
-                      固定仮損益 {yen(item.pnl)}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            </li>
-          ) : null}
-        </ul>
-      )}
+      {historyOpen ? (
+        <div id={historyPanelId} className="pnl__fixed-history">
+          {fixedOverview.items.length === 0 ? (
+            <p className="pnl__empty">
+              {markOk || remoteFixed.length > 0
+                ? "圏内固定中のシグナル・建玉はありません（11/30以降）"
+                : "現在値の取得待ちです"}
+            </p>
+          ) : (
+            <ul className="pnl__fixed-list">
+              {fixedOverview.profits.length > 0 ? (
+                <li className="pnl__fixed-group">
+                  <h3 className="pnl__fixed-group-title is-up">利益</h3>
+                  <ul className="pnl__list">
+                    {fixedOverview.profits.map((item) => (
+                      <li key={item.key} className="pnl__row pnl__row--frozen">
+                        <div className="pnl__row-top">
+                          <span className="pnl__side pnl__side--neutral">
+                            {item.kind === "signal" ? "シグナル" : "建玉"} ·{" "}
+                            {zoneLabel(item.zone)}
+                          </span>
+                          <time className="pnl__when">
+                            {formatWhen(item.when)}
+                          </time>
+                        </div>
+                        <p className="pnl__row-title">{item.title}</p>
+                        <p className="pnl__amount is-up pnl__amount--frozen">
+                          固定仮損益 {yen(item.pnl)}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ) : null}
+              {fixedOverview.losses.length > 0 ? (
+                <li className="pnl__fixed-group">
+                  <h3 className="pnl__fixed-group-title is-down">損失</h3>
+                  <ul className="pnl__list">
+                    {fixedOverview.losses.map((item) => (
+                      <li key={item.key} className="pnl__row pnl__row--frozen">
+                        <div className="pnl__row-top">
+                          <span className="pnl__side pnl__side--neutral">
+                            {item.kind === "signal" ? "シグナル" : "建玉"} ·{" "}
+                            {zoneLabel(item.zone)}
+                          </span>
+                          <time className="pnl__when">
+                            {formatWhen(item.when)}
+                          </time>
+                        </div>
+                        <p className="pnl__row-title">{item.title}</p>
+                        <p className="pnl__amount is-down pnl__amount--frozen">
+                          固定仮損益 {yen(item.pnl)}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ) : null}
+              {fixedOverview.flat.length > 0 ? (
+                <li className="pnl__fixed-group">
+                  <h3 className="pnl__fixed-group-title">損益ゼロ</h3>
+                  <ul className="pnl__list">
+                    {fixedOverview.flat.map((item) => (
+                      <li key={item.key} className="pnl__row pnl__row--frozen">
+                        <div className="pnl__row-top">
+                          <span className="pnl__side pnl__side--neutral">
+                            {item.kind === "signal" ? "シグナル" : "建玉"} ·{" "}
+                            {zoneLabel(item.zone)}
+                          </span>
+                          <time className="pnl__when">
+                            {formatWhen(item.when)}
+                          </time>
+                        </div>
+                        <p className="pnl__row-title">{item.title}</p>
+                        <p className="pnl__amount pnl__amount--frozen">
+                          固定仮損益 {yen(item.pnl)}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ) : null}
+            </ul>
+          )}
+        </div>
+      ) : null}
     </section>
   );
 }
