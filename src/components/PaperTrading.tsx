@@ -128,9 +128,9 @@ export function PaperTrading({ state, mark, bars, onChange }: Props) {
         </div>
       </div>
       <p className="paper__pnl-link">
-        詳細な仮損益・含み・決済結果は{" "}
-        <a href="#pnl-tracker">損益パネル</a>
-        、圏内固定の円額一覧は <a href="#fixed-pnl">固定仮損益</a>{" "}
+        シグナル評価は <a href="#signal-pnl">シグナル仮損益</a>
+        、含み・決済は <a href="#pnl-tracker">損益パネル</a>
+        、圏内固定の円額は <a href="#fixed-pnl">固定仮損益</a>（＋で履歴）
         で確認できます。
       </p>
 

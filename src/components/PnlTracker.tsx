@@ -1,16 +1,12 @@
 "use client";
 
-import type { SignalNotice } from "@/lib/notices";
 import { LOT_JPY_NOTIONAL, realizedPnl } from "@/lib/paper/broker";
 import { isUsableMark, zoneAwarePnl, type LevelZone } from "@/lib/paper/pnl";
 import type { PaperState, TradeLogEntry } from "@/lib/types";
 import { useMemo } from "react";
 
-const REF_LOTS = 1;
-
 type Props = {
   mark: number;
-  notices: SignalNotice[];
   paper: PaperState | null;
 };
 
@@ -52,41 +48,8 @@ function closedTrades(history: TradeLogEntry[]) {
   return history.filter((t) => t.pnl !== 0);
 }
 
-type SignalRow = {
-  n: SignalNotice;
-  pnl: number;
-  move: number;
-  zone: LevelZone;
-  frozen: boolean;
-  valuedAt: number;
-};
-
-export function PnlTracker({ mark, notices, paper }: Props) {
+export function PnlTracker({ mark, paper }: Props) {
   const markOk = isUsableMark(mark);
-
-  const signalRows = useMemo((): SignalRow[] => {
-    if (!markOk) return [];
-    return notices.slice(0, 12).map((n) => {
-      const z = zoneAwarePnl(
-        n.side,
-        n.entryPrice,
-        mark,
-        REF_LOTS,
-        n.takeProfit,
-        n.stopLoss,
-      );
-      return { n, ...z };
-    });
-  }, [notices, mark, markOk]);
-
-  const liveSignalRows = useMemo(
-    () => signalRows.filter((r) => !r.frozen),
-    [signalRows],
-  );
-  const frozenSignalCount = useMemo(
-    () => signalRows.filter((r) => r.frozen).length,
-    [signalRows],
-  );
 
   const positions = useMemo(() => paper?.positions ?? [], [paper]);
   const closed = paper ? closedTrades(paper.history) : [];
@@ -122,64 +85,18 @@ export function PnlTracker({ mark, notices, paper }: Props) {
         </p>
       </header>
       <p className="pnl__lead">
-        お知らせのシグナルでその時点のエントリーなら今いくらだったか、保有中の含み損益、決済後の実現損益をまとめて表示します（仮想・参考{" "}
-        {REF_LOTS} lot＝約 {yen(REF_LOTS * LOT_JPY_NOTIONAL)}{" "}
-        想定）。利確圏・損切圏で固定した円額はお知らせ直下の{" "}
-        <a href="#fixed-pnl">固定仮損益</a> に一覧します。
+        保有中の含み損益と決済後の実現損益です（仮想・参考 1 lot＝約{" "}
+        {yen(LOT_JPY_NOTIONAL)} 想定）。シグナル評価はお知らせ下の{" "}
+        <a href="#signal-pnl">シグナル仮損益</a>
+        、圏内固定の円額は{" "}
+        <a href="#fixed-pnl">固定仮損益</a>（＋で履歴一覧）にあります。
       </p>
 
       <div className="pnl__grid">
         <div className="pnl__card pnl__card--wide">
-          <h3 className="pnl__card-title">シグナル仮損益</h3>
-          <p className="pnl__card-lead">
-            利確・損切前のシグナル評価のみ。圏内で固定されたものはお知らせ下の「固定仮損益」へ移します。
-          </p>
-          {liveSignalRows.length === 0 ? (
-            <p className="pnl__empty">
-              {frozenSignalCount > 0
-                ? "圏外のシグナルはありません（固定分はお知らせ下の一覧へ）"
-                : "まだ評価できるシグナルがありません"}
-            </p>
-          ) : (
-            <ul className="pnl__list">
-              {liveSignalRows.map(({ n, pnl, move }) => (
-                <li
-                  key={`${n.id}:${n.receivedAt}`}
-                  className={`pnl__row pnl__row--${n.side}`}
-                >
-                  <div className="pnl__row-top">
-                    <span className={`pnl__side pnl__side--${n.side}`}>
-                      {n.labelJa}
-                    </span>
-                    <time className="pnl__when">
-                      {formatWhen(n.receivedAt)}
-                    </time>
-                  </div>
-                  <p className="pnl__row-title">{n.title}</p>
-                  <p className="pnl__meta">
-                    仮エントリー {formatPx(n.entryPrice)} → 現在{" "}
-                    {formatPx(mark)}（{move >= 0 ? "+" : ""}
-                    {move.toFixed(3)}）
-                  </p>
-                  <p className="pnl__levels">
-                    利確 {formatPx(n.takeProfit)} / 損切 {formatPx(n.stopLoss)}
-                  </p>
-                  <p
-                    className={`pnl__amount ${pnl >= 0 ? "is-up" : "is-down"}`}
-                  >
-                    仮損益 {yen(pnl)}
-                    <span className="pnl__amount-note"> / {REF_LOTS} lot</span>
-                  </p>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-
-        <div className="pnl__card pnl__card--wide">
           <h3 className="pnl__card-title">保有中の含み損益（建玉ごと）</h3>
           <p className="pnl__card-lead">
-            複数あるときは1件ずつ分けて表示します。圏内固定の建玉はお知らせ下の「固定仮損益」一覧にも集計されます。
+            複数あるときは1件ずつ分けて表示します。圏内固定の建玉は上の「固定仮損益」にも集計されます。
           </p>
           <p
             className={`pnl__total ${openUpnl >= 0 ? "is-up" : "is-down"}${anyFrozen ? " pnl__total--frozen" : ""}`}

@@ -14,6 +14,7 @@ import { PaperTrading } from "@/components/PaperTrading";
 import { PnlTracker } from "@/components/PnlTracker";
 import { PushEnable } from "@/components/PushEnable";
 import { SignalHints } from "@/components/SignalHints";
+import { SignalPnlPanel } from "@/components/SignalPnlPanel";
 import { buildEntryAlerts, type EntryAlert } from "@/lib/alerts";
 import { loadSignalRuleSet } from "@/lib/analysis";
 import type { OhlcvPayload } from "@/lib/data/fetch-ohlcv";
@@ -598,6 +599,9 @@ export function TradingDesk({ initial }: Props) {
               <span className="desk__notice-badge">{noticeUnread}</span>
             ) : null}
           </a>
+          <a className="desk__notice-link" href="#signal-pnl">
+            シグナル仮損益
+          </a>
           <a className="desk__notice-link" href="#fixed-pnl">
             固定仮損益
           </a>
@@ -631,10 +635,10 @@ export function TradingDesk({ initial }: Props) {
       />
 
       {/*
-        Always mount お知らせ → 固定仮損益 as one visible stack (empty states
-        stay on screen; never hide the block when the 11/30+ filter is empty).
-        On phone this must sit directly under いまのシグナル — chart + paper
-        previously pushed the pair ~1.5–2 viewports down so it looked “missing”.
+        Always mount お知らせ → シグナル仮損益 → 固定仮損益 as one visible
+        stack (empty states stay on screen; never hide when the 11/30+ filter
+        is empty). On phone this must sit directly under いまのシグナル —
+        chart + paper previously pushed the pair ~1.5–2 viewports down.
       */}
       <div className="desk__notices-stack">
         <NoticeFeed
@@ -645,6 +649,8 @@ export function TradingDesk({ initial }: Props) {
           onClear={() => setNotices(clearNotices())}
           onTrade={tradeFromNotice}
         />
+
+        <SignalPnlPanel mark={mark} notices={feedNotices} />
 
         <FixedPnlPanel
           mark={mark}
@@ -680,7 +686,7 @@ export function TradingDesk({ initial }: Props) {
         )}
       </section>
 
-      <PnlTracker mark={mark} notices={feedNotices} paper={paper} />
+      <PnlTracker mark={mark} paper={paper} />
 
       <PushEnable />
 
