@@ -28,6 +28,15 @@ export {
   type FixedPnlSnapshot,
 } from "./fixed-pnl-store";
 export {
+  emptyFloatingPnlState,
+  loadFloatingPnlState,
+  saveFloatingPnlState,
+  type FloatingPnlState,
+  type FloatingPositionRow,
+  type FloatingSignalRow,
+} from "./floating-pnl-store";
+export {
+  FLOATING_PNL_WATCH_MS,
   SIGNAL_WATCH_MS,
   startSignalWatcher,
   tickSignalWatch,

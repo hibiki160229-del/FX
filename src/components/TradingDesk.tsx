@@ -36,6 +36,7 @@ import {
 } from "@/lib/paper/broker";
 import { isUsableMark } from "@/lib/paper/zones";
 import { loadPaperState, savePaperState } from "@/lib/paper/storage";
+import type { FloatingPnlState } from "@/lib/push/floating-pnl-store";
 import {
   applyLiveMark,
   DESK_CHART_MAX_BARS,
@@ -121,6 +122,9 @@ export function TradingDesk({ initial }: Props) {
   const [deskFlash, setDeskFlash] = useState<string | null>(null);
   const [notices, setNotices] = useState<SignalNotice[]>([]);
   const [remoteFixed, setRemoteFixed] = useState<FixedPnlRemoteRow[]>([]);
+  const [remoteFloating, setRemoteFloating] = useState<FloatingPnlState | null>(
+    null,
+  );
   const [noticeSync, setNoticeSync] = useState<
     "idle" | "ok" | "auth" | "error"
   >("idle");
@@ -218,6 +222,9 @@ export function TradingDesk({ initial }: Props) {
         notices: SignalNotice[];
         fixedPnl?: FixedPnlRemoteRow[];
         paper?: PaperState;
+        floatingPnl?: FloatingPnlState | null;
+        serverMark?: number | null;
+        serverMarkAt?: number | null;
       }>("/api/signals/recent", { cache: "no-store" });
       if (cancelled) return;
       if (!result.ok) {
@@ -236,6 +243,19 @@ export function TradingDesk({ initial }: Props) {
       });
       if (Array.isArray(result.data.fixedPnl)) {
         setRemoteFixed(result.data.fixedPnl);
+      }
+      if (result.data.floatingPnl && isUsableMark(result.data.floatingPnl.mark)) {
+        setRemoteFloating(result.data.floatingPnl);
+      } else if (
+        result.data.serverMark != null &&
+        isUsableMark(result.data.serverMark)
+      ) {
+        setRemoteFloating({
+          mark: result.data.serverMark,
+          updatedAt: result.data.serverMarkAt ?? Date.now(),
+          signals: [],
+          positions: [],
+        });
       }
       await uploadLocalPaperOnce(result.data.paper);
       if (cancelled) return;
@@ -300,10 +320,24 @@ export function TradingDesk({ initial }: Props) {
     return applyLiveMark(payload.bars, liveQuote, 60);
   }, [payload.bars, liveQuote]);
 
-  const rawMark = liveQuote?.mid ?? liveBars.at(-1)?.close ?? 0;
-  // Drop non-positive / NaN mids so WEB loading or a bad SSE tick cannot
-  // false-trip TP/SL freeze or auto-close (long SL / short TP at mark=0).
-  const mark = isUsableMark(rawMark) ? rawMark : 0;
+  // Live SSE mid wins while the desk is open. Otherwise use the always-on
+  // server MTM mark so シグナル仮損益 matches what moved while the tab was
+  // closed (OHLCV last close can lag far behind the watcher quote).
+  const liveMid =
+    liveQuote && isUsableMark(liveQuote.mid) ? liveQuote.mid : null;
+  const serverMid =
+    remoteFloating && isUsableMark(remoteFloating.mark)
+      ? remoteFloating.mark
+      : null;
+  const barClose = liveBars.at(-1)?.close ?? 0;
+  const mark = liveMid ?? serverMid ?? (isUsableMark(barClose) ? barClose : 0);
+  const markSource: "live" | "server" | "bar" | "none" = liveMid
+    ? "live"
+    : serverMid
+      ? "server"
+      : isUsableMark(barClose)
+        ? "bar"
+        : "none";
   const chartHints = useMemo(
     () =>
       evaluateSignals(liveBars, ruleSet, {
@@ -382,8 +416,6 @@ export function TradingDesk({ initial }: Props) {
   // Auto TP/SL only against a live quote mid — never the SSR/OHLCV last
   // close alone (WEB refresh can be past TP/SL while the true mid is not).
   // Server watcher also closes while the tab is gone; this keeps the open desk snappy.
-  const liveMid =
-    liveQuote && isUsableMark(liveQuote.mid) ? liveQuote.mid : null;
   useEffect(() => {
     if (!paper || liveMid == null || paper.positions.length === 0) return;
     const { state: next, closed } = applyTakeProfitStopLoss(paper, liveMid);
@@ -749,7 +781,12 @@ export function TradingDesk({ initial }: Props) {
           onTrade={tradeFromNotice}
         />
 
-        <SignalPnlPanel mark={mark} notices={feedNotices} />
+        <SignalPnlPanel
+          mark={mark}
+          notices={feedNotices}
+          markSource={markSource}
+          remoteFloating={remoteFloating}
+        />
 
         <FixedPnlPanel
           mark={mark}
@@ -784,7 +821,12 @@ export function TradingDesk({ initial }: Props) {
         )}
       </section>
 
-      <PnlTracker mark={mark} paper={paper} />
+      <PnlTracker
+        mark={mark}
+        paper={paper}
+        markSource={markSource}
+        remoteFloating={remoteFloating}
+      />
 
       <PushEnable />
 

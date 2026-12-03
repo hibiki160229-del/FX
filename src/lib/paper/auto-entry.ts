@@ -1,4 +1,5 @@
 import type { EntryAlert } from "@/lib/alerts";
+import { isOnOrAfterNoticeCutoff } from "@/lib/notices/cutoff";
 import { zoneAwarePnl } from "@/lib/paper/pnl";
 import {
   applyTakeProfitStopLoss,
@@ -10,6 +11,12 @@ import {
   upsertFixedPnlSnapshots,
   type FixedPnlSnapshot,
 } from "@/lib/push/fixed-pnl-store";
+import {
+  saveFloatingPnlState,
+  type FloatingPnlState,
+  type FloatingPositionRow,
+  type FloatingSignalRow,
+} from "@/lib/push/floating-pnl-store";
 import {
   listServerNotices,
   type ServerSignalNotice,
@@ -32,6 +39,7 @@ export type ManagePaperResult = {
   paper: PaperState;
   closed: { id: string; reason: "tp" | "sl"; pnl: number }[];
   fixedUpserted: number;
+  floating: FloatingPnlState | null;
   mark: number | null;
 };
 
@@ -128,24 +136,73 @@ function fixedFromNotice(
   };
 }
 
+function floatingFromNotice(
+  n: ServerSignalNotice,
+  pnl: number,
+  move: number,
+  valuedAt: number,
+): FloatingSignalRow {
+  return {
+    key: `sig:${n.id}`,
+    noticeId: n.id,
+    side: n.side,
+    labelJa: n.labelJa,
+    title: n.title,
+    when: n.receivedAt,
+    entryPrice: n.entryPrice,
+    takeProfit: n.takeProfit,
+    stopLoss: n.stopLoss,
+    pnl: pnl === 0 ? 0 : pnl,
+    move,
+    valuedAt,
+  };
+}
+
+function floatingFromPosition(
+  pos: Position,
+  pnl: number,
+  move: number,
+  valuedAt: number,
+): FloatingPositionRow {
+  return {
+    key: `pos:${pos.id}`,
+    positionId: pos.id,
+    side: pos.side,
+    title: pos.note?.trim() || `建玉 ${pos.id}`,
+    when: pos.openedAt,
+    entryPrice: pos.entryPrice,
+    lots: pos.lots,
+    takeProfit: pos.takeProfit ?? null,
+    stopLoss: pos.stopLoss ?? null,
+    pnl: pnl === 0 ? 0 : pnl,
+    move,
+    valuedAt,
+  };
+}
+
 /**
- * Apply TP/SL to the durable paper book and freeze notice/position PnL rows
- * so phone/PC see the same 固定仮損益 after being away.
+ * Apply TP/SL to the durable paper book, freeze notice/position PnL rows,
+ * and refresh open mark-to-market so phone/PC see the same シグナル仮損益 /
+ * 含み損益 after being away.
  */
 export async function manageOpenPaper(
   mark: number,
 ): Promise<ManagePaperResult> {
   if (!isUsableMark(mark)) {
     const paper = await loadServerPaper();
-    return { paper, closed: [], fixedUpserted: 0, mark: null };
+    return { paper, closed: [], fixedUpserted: 0, floating: null, mark: null };
   }
 
   let paper = await loadServerPaper();
   const snapshots: FixedPnlSnapshot[] = [];
+  const floatingSignals: FloatingSignalRow[] = [];
+  const floatingPositions: FloatingPositionRow[] = [];
 
   // Freeze signal-side rows from durable notices (no open ticket required).
+  // Non-frozen rows stay in the floating snapshot for closed-tab MTM.
   const notices = await listServerNotices();
   for (const n of notices) {
+    if (!isOnOrAfterNoticeCutoff(n.receivedAt)) continue;
     const z = zoneAwarePnl(
       n.side,
       n.entryPrice,
@@ -154,12 +211,16 @@ export async function manageOpenPaper(
       n.takeProfit,
       n.stopLoss,
     );
-    if (!z.frozen || (z.zone !== "tp" && z.zone !== "sl")) continue;
-    snapshots.push(fixedFromNotice(n, z.zone, z.pnl, z.valuedAt));
+    if (z.frozen && (z.zone === "tp" || z.zone === "sl")) {
+      snapshots.push(fixedFromNotice(n, z.zone, z.pnl, z.valuedAt));
+      continue;
+    }
+    floatingSignals.push(floatingFromNotice(n, z.pnl, z.move, z.valuedAt));
   }
 
   // Freeze still-open tickets before auto-close so remote 額 matches.
   for (const pos of paper.positions) {
+    if (!isOnOrAfterNoticeCutoff(pos.openedAt)) continue;
     const z = zoneAwarePnl(
       pos.side,
       pos.entryPrice,
@@ -168,8 +229,11 @@ export async function manageOpenPaper(
       pos.takeProfit,
       pos.stopLoss,
     );
-    if (!z.frozen || (z.zone !== "tp" && z.zone !== "sl")) continue;
-    snapshots.push(fixedFromPosition(pos, z.zone, z.pnl, z.valuedAt));
+    if (z.frozen && (z.zone === "tp" || z.zone === "sl")) {
+      snapshots.push(fixedFromPosition(pos, z.zone, z.pnl, z.valuedAt));
+      continue;
+    }
+    floatingPositions.push(floatingFromPosition(pos, z.pnl, z.move, z.valuedAt));
   }
 
   const { state: next, closed } = applyTakeProfitStopLoss(paper, mark);
@@ -177,22 +241,38 @@ export async function manageOpenPaper(
     paper = await saveServerPaper(next);
   }
 
+  // Drop floating rows for tickets that just closed (still listed above from
+  // pre-close book when band-frozen — those belong in fixed only).
+  const closedIds = new Set(closed.map((c) => c.id));
+  const openFloatingPositions = floatingPositions.filter(
+    (p) => !closedIds.has(p.positionId),
+  );
+
   let fixedUpserted = 0;
   if (snapshots.length > 0) {
     const result = await upsertFixedPnlSnapshots(snapshots);
     fixedUpserted = result.upserted;
   }
 
-  return { paper, closed, fixedUpserted, mark };
+  const floating = await saveFloatingPnlState({
+    mark,
+    updatedAt: Date.now(),
+    signals: floatingSignals
+      .sort((a, b) => b.when - a.when)
+      .slice(0, 12),
+    positions: openFloatingPositions.sort((a, b) => b.when - a.when),
+  });
+
+  return { paper, closed, fixedUpserted, floating, mark };
 }
 
-/** Resolve a live mid and manage the paper book (TP/SL + fixed PnL). */
+/** Resolve a live mid and manage the paper book (TP/SL + floating/fixed PnL). */
 export async function tickPaperManagement(): Promise<ManagePaperResult> {
   const quote = await resolveLiveQuote();
   const mark = quote && isUsableMark(quote.mid) ? quote.mid : null;
   if (mark == null) {
     const paper = await loadServerPaper();
-    return { paper, closed: [], fixedUpserted: 0, mark: null };
+    return { paper, closed: [], fixedUpserted: 0, floating: null, mark: null };
   }
   return manageOpenPaper(mark);
 }

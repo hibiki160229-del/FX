@@ -28,11 +28,10 @@ function tokenFromRequest(req: Request): string {
 
 export function requireAdminToken(req: Request): AdminAuthResult {
   const secrets = configuredSecrets();
+  // Personal / Public app with no admin secret: keepalive + tick stay open so
+  // closed-desk signal entry / floating PnL keep firing after idle wake.
   if (secrets.length === 0) {
-    return {
-      ok: false,
-      reason: "admin_token_not_configured",
-    };
+    return { ok: true, reason: "admin_token_not_configured_open" };
   }
   const got = tokenFromRequest(req);
   if (!got) return { ok: false, reason: "missing_admin_token" };
