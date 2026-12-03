@@ -13,7 +13,8 @@ export const dynamic = "force-dynamic";
 /** Read-only multi-TF desk/HOLD signals for the live desk UI. */
 export async function GET(req: Request) {
   const key = `signals-multi:${clientKeyFromRequest(req)}`;
-  const rl = takeRateLimit(key, 30, 60_000);
+  // Client polls ~1/min; allow brief multi-tab overlap without 429.
+  const rl = takeRateLimit(key, 60, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { ok: false, error: "too_many_requests", retryAfterMs: rl.retryAfterMs },

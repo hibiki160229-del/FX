@@ -13,8 +13,18 @@ export const ANALYSIS_MIN_GAP_MS = 60 * 1000; // 1 minute
 /** Analyze POST: max requests per client per window. */
 export const ANALYZE_RATE_LIMIT = { limit: 3, windowMs: 60_000 };
 
-/** OHLCV GET: max requests per client per window (desk polls ~2/min). */
-export const OHLCV_RATE_LIMIT = { limit: 60, windowMs: 60_000 };
+/**
+ * OHLCV GET: max requests per client per window (desk polls ~2/min).
+ * Keep moderately tight — each miss can hit Twelve Data / Yahoo.
+ */
+export const OHLCV_RATE_LIMIT = { limit: 90, windowMs: 60_000 };
+
+/**
+ * Live pricing GET (REST fallback when SSE is down).
+ * Sized for owner phone+PC at LIVE_POLL_MS≈5s (~12/min each) with headroom;
+ * still blocks naive flood (≫3 devices / sub-second hammering).
+ */
+export const PRICING_RATE_LIMIT = { limit: 120, windowMs: 60_000 };
 
 /** Tick / status keepalive: max per client per window. */
 export const TICK_RATE_LIMIT = { limit: 30, windowMs: 60_000 };
