@@ -23,7 +23,7 @@ function notifyBrowser(alert: EntryAlert) {
   if (typeof window === "undefined" || !("Notification" in window)) return;
   if (Notification.permission !== "granted") return;
   try {
-    new Notification(`円脈 — ${alert.labelJa}エントリー`, {
+    new Notification(`マネーゲーム — ${alert.labelJa}エントリー`, {
       body: `エントリー ${formatPx(alert.entryPrice)} / 利確 ${formatPx(alert.takeProfit)} / 損切 ${formatPx(alert.stopLoss)}（${alert.rewardR}R）`,
       tag: alert.id,
       silent: false,

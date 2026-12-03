@@ -74,7 +74,7 @@ export async function tickSignalWatch(): Promise<{
       fired += 1;
 
       const result = await sendPushToAll({
-        title: `円脈 — ${alert.labelJa}エントリー（${interval}）`,
+        title: `マネーゲーム — ${alert.labelJa}エントリー（${interval}）`,
         body: `入 ${alert.entryPrice.toFixed(3)} / 利確 ${alert.takeProfit.toFixed(3)} / 損切 ${alert.stopLoss.toFixed(3)}（${alert.rewardR}R）`,
         url: "/#notices",
         tag: alertKey,
