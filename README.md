@@ -70,9 +70,10 @@ Cursor クライアントまたは [Secrets 設定](https://cursor.com/dashboard
 | `GET /api/push/vapid` | Web Push 公開鍵 |
 | `POST /api/push/subscribe` | 購読登録 |
 | `POST /api/push/unsubscribe` | 購読解除 |
-| `GET /api/signals/recent` | サーバー監視のお知らせ |
+| `GET /api/signals/recent` | サーバー監視のお知らせ + 固定仮損益 + ペーパー口座 |
 | `POST /api/signals/tick` | シグナル監視 keepalive |
-| `instrumentation.ts` → `startSignalWatcher()` | 約1分周期のシグナル監視＋プッシュ |
+| `GET`/`PUT /api/paper` | 耐久ペーパー口座（タブ閉でも保持） |
+| `instrumentation.ts` → `startSignalWatcher()` | 約1分周期のシグナル監視＋お知らせ＋仮想発注＋TP/SL |
 
 ### Web Push（任意・推奨）
 

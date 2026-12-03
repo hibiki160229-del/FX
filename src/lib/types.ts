@@ -38,6 +38,11 @@ export type Position = {
   stopLoss?: number;
   /** Why the ticket was opened (manual / signal title). */
   note?: string;
+  /**
+   * EntryAlert / server notice id when this ticket was opened from a signal
+   * (auto or one-click). Used to keep paper fills idempotent across devices.
+   */
+  sourceAlertId?: string;
 };
 
 export type TradeLogEntry = {

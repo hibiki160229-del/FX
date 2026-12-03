@@ -40,7 +40,33 @@ function sanitizePosition(raw: unknown): Position | null {
     stopLoss:
       stopLoss != null && Number.isFinite(stopLoss) ? stopLoss : undefined,
     note: typeof p.note === "string" ? p.note : undefined,
+    sourceAlertId:
+      typeof p.sourceAlertId === "string" && p.sourceAlertId
+        ? p.sourceAlertId
+        : undefined,
   };
+}
+
+/** Shared sanitizer for localStorage + Postgres paper payloads. */
+export function sanitizePaperState(raw: unknown): PaperState | null {
+  if (!raw || typeof raw !== "object") return null;
+  const parsed = raw as Partial<PaperState>;
+  const balance = coerceFinite(parsed.balance);
+  if (
+    balance == null ||
+    !Array.isArray(parsed.positions) ||
+    !Array.isArray(parsed.history)
+  ) {
+    return null;
+  }
+  const positions = parsed.positions
+    .map(sanitizePosition)
+    .filter((p): p is Position => p != null);
+  const history = parsed.history
+    .map(sanitizeHistory)
+    .filter((t): t is TradeLogEntry => t != null);
+  const updatedAt = coerceFinite(parsed.updatedAt) ?? Date.now();
+  return { balance, positions, history, updatedAt };
 }
 
 function sanitizeHistory(raw: unknown): TradeLogEntry | null {
@@ -69,19 +95,7 @@ export function loadPaperState(): PaperState {
   try {
     const raw = window.localStorage.getItem(KEY);
     if (!raw) return createInitialPaperState();
-    const parsed = JSON.parse(raw) as Partial<PaperState>;
-    const balance = coerceFinite(parsed.balance);
-    if (balance == null || !Array.isArray(parsed.positions) || !Array.isArray(parsed.history)) {
-      return createInitialPaperState();
-    }
-    const positions = parsed.positions
-      .map(sanitizePosition)
-      .filter((p): p is Position => p != null);
-    const history = parsed.history
-      .map(sanitizeHistory)
-      .filter((t): t is TradeLogEntry => t != null);
-    const updatedAt = coerceFinite(parsed.updatedAt) ?? Date.now();
-    return { balance, positions, history, updatedAt };
+    return sanitizePaperState(JSON.parse(raw)) ?? createInitialPaperState();
   } catch {
     return createInitialPaperState();
   }

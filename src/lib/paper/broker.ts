@@ -8,6 +8,10 @@ export type OpenMarketOpts = {
   takeProfit?: number;
   stopLoss?: number;
   note?: string;
+  /** Link to EntryAlert / server notice for idempotent signal fills. */
+  sourceAlertId?: string;
+  /** Override openedAt (ms) — used when replaying a notice received while away. */
+  openedAt?: number;
 };
 
 export function createInitialPaperState(): PaperState {
@@ -74,12 +78,16 @@ export function openMarket(
   const notional = lots * LOT_JPY_NOTIONAL;
   if (notional > state.balance * 50) return state;
 
+  const openedAt =
+    opts?.openedAt != null && Number.isFinite(opts.openedAt)
+      ? opts.openedAt
+      : Date.now();
   const position: Position = {
     id: uid("pos"),
     side,
     lots,
     entryPrice: price,
-    openedAt: Date.now(),
+    openedAt,
     takeProfit:
       opts?.takeProfit != null && Number.isFinite(opts.takeProfit)
         ? opts.takeProfit
@@ -89,6 +97,10 @@ export function openMarket(
         ? opts.stopLoss
         : undefined,
     note: opts?.note,
+    sourceAlertId:
+      typeof opts?.sourceAlertId === "string" && opts.sourceAlertId
+        ? opts.sourceAlertId
+        : undefined,
   };
 
   const defaultNote =
