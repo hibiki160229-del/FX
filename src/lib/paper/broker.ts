@@ -19,8 +19,13 @@ export function createInitialPaperState(): PaperState {
     balance: INITIAL_BALANCE,
     positions: [],
     history: [],
-    updatedAt: Date.now(),
+    // 0 = empty shell. Must not beat a richer server book on adopt/PUT.
+    updatedAt: 0,
   };
+}
+
+export function paperBookSize(state: PaperState): number {
+  return state.positions.length + state.history.length;
 }
 
 function uid(prefix: string) {

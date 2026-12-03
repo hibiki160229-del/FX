@@ -1,6 +1,6 @@
 import { sql } from "@/lib/db";
 import type { PaperState } from "@/lib/types";
-import { createInitialPaperState } from "./broker";
+import { createInitialPaperState, paperBookSize } from "./broker";
 import { sanitizePaperState } from "./storage";
 
 const ACCOUNT_ID = "default";
@@ -16,14 +16,9 @@ export async function loadServerPaper(): Promise<PaperState> {
   );
   if (rows.length === 0) {
     // updatedAt=0 so the first client/server write always wins over an empty shell.
-    return { ...createInitialPaperState(), updatedAt: 0 };
+    return createInitialPaperState();
   }
-  return (
-    sanitizePaperState(rows[0].payload) ?? {
-      ...createInitialPaperState(),
-      updatedAt: 0,
-    }
-  );
+  return sanitizePaperState(rows[0].payload) ?? createInitialPaperState();
 }
 
 export async function saveServerPaper(state: PaperState): Promise<PaperState> {
@@ -57,15 +52,24 @@ export async function putServerPaper(
     return { paper: await loadServerPaper(), accepted: false };
   }
   const current = await loadServerPaper();
+  const incomingSize = paperBookSize(clean);
+  const currentSize = paperBookSize(current);
+  // Never let an empty/newer local shell wipe a richer durable book
+  // (common after republish when localStorage was reset but Postgres still
+  // had history — or the reverse catch-up path).
+  if (incomingSize === 0 && currentSize > 0) {
+    return { paper: current, accepted: false };
+  }
   if (clean.updatedAt < current.updatedAt) {
     return { paper: current, accepted: false };
   }
-  if (clean.updatedAt === current.updatedAt) {
-    const incomingSize = clean.positions.length + clean.history.length;
-    const currentSize = current.positions.length + current.history.length;
-    if (incomingSize < currentSize) {
-      return { paper: current, accepted: false };
-    }
+  if (clean.updatedAt === current.updatedAt && incomingSize < currentSize) {
+    return { paper: current, accepted: false };
+  }
+  // Newer but thinner: keep the richer book (always-on may recreate a sparse
+  // book after a wipe while the device still holds past history).
+  if (clean.updatedAt > current.updatedAt && incomingSize < currentSize) {
+    return { paper: current, accepted: false };
   }
   const saved = await saveServerPaper(clean);
   return { paper: saved, accepted: true };

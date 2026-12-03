@@ -1,6 +1,10 @@
-# Wake enmyaku so the signal watcher does not sleep.
-# Easiest: set the app Access to Public (no API key needed).
-# Optional: set repo secret CURSOR_API_KEY with an Open-apps key.
+# Wake enmyaku so the signal watcher keeps お知らせ / 固定仮損益 updating
+# with the desk closed.
+#
+# Private apps: GitHub Secret must be an **Open apps** API key (x-cursor-app-token).
+# A normal Dashboard API key returns 401 sign_in_required — keepalive then never
+# runs, and history/PnL freeze while idle.
+# Easiest alternative: Apps → enmyaku → Access → Public (no key needed).
 name: keepalive
 
 on:
@@ -17,25 +21,36 @@ jobs:
       - name: POST /api/signals/tick
         env:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          ENMYAKU_KEEPALIVE_TOKEN: ${{ secrets.ENMYAKU_KEEPALIVE_TOKEN }}
           APP_URL: https://enmyaku.apps.grok.bot
         run: |
           set -euo pipefail
-          hdrs=(-H "Content-Type: application/json")
-          if [ -n "${CURSOR_API_KEY:-}" ]; then
-            hdrs+=(-H "x-cursor-app-token: ${CURSOR_API_KEY}")
-            echo "Using CURSOR_API_KEY header"
+          TOKEN="${ENMYAKU_KEEPALIVE_TOKEN:-${CURSOR_API_KEY:-}}"
+          hdrs=(-H "Content-Type: application/json" -H "Accept: application/json")
+          if [ -n "${TOKEN}" ]; then
+            hdrs+=(-H "x-cursor-app-token: ${TOKEN}")
+            hdrs+=(-H "Authorization: Bearer ${TOKEN}")
+            echo "Using app token header(s)"
           else
-            echo "No CURSOR_API_KEY — expecting Public app access"
+            echo "No CURSOR_API_KEY / ENMYAKU_KEEPALIVE_TOKEN — expecting Public app access"
           fi
           code=$(curl -sS -o /tmp/tick.json -w "%{http_code}" -X POST \
             "${APP_URL}/api/signals/tick" \
             "${hdrs[@]}" \
-            --max-time 60)
+            --max-time 90)
           echo "HTTP ${code}"
-          head -c 500 /tmp/tick.json || true
+          head -c 800 /tmp/tick.json || true
           echo
           if [ "${code}" = "401" ] || [ "${code}" = "403" ]; then
-            echo "::error::App still requires Cursor sign-in. On Apps > enmyaku set Access to Public (or use an Open-apps API key as CURSOR_API_KEY)."
+            echo "::error::Private gate blocked keepalive (HTTP ${code}). Use an Open-apps API key as GitHub Secret CURSOR_API_KEY (Dashboard keys fail), or set Apps > enmyaku Access to Public."
+            exit 1
+          fi
+          if grep -qiE '<!doctype|sign_in_required|<html' /tmp/tick.json; then
+            echo "::error::Got HTML/sign-in body instead of tick JSON — keepalive did not run the watcher."
+            exit 1
+          fi
+          if ! grep -q '"ok"[[:space:]]*:[[:space:]]*true' /tmp/tick.json; then
+            echo "::error::Tick JSON missing ok:true — watcher did not complete."
             exit 1
           fi
           case "${code}" in
@@ -46,22 +61,29 @@ jobs:
       - name: POST /api/analysis/tick
         env:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          ENMYAKU_KEEPALIVE_TOKEN: ${{ secrets.ENMYAKU_KEEPALIVE_TOKEN }}
           APP_URL: https://enmyaku.apps.grok.bot
         run: |
           set -euo pipefail
-          hdrs=(-H "Content-Type: application/json")
-          if [ -n "${CURSOR_API_KEY:-}" ]; then
-            hdrs+=(-H "x-cursor-app-token: ${CURSOR_API_KEY}")
+          TOKEN="${ENMYAKU_KEEPALIVE_TOKEN:-${CURSOR_API_KEY:-}}"
+          hdrs=(-H "Content-Type: application/json" -H "Accept: application/json")
+          if [ -n "${TOKEN}" ]; then
+            hdrs+=(-H "x-cursor-app-token: ${TOKEN}")
+            hdrs+=(-H "Authorization: Bearer ${TOKEN}")
           fi
           code=$(curl -sS -o /tmp/analysis.json -w "%{http_code}" -X POST \
             "${APP_URL}/api/analysis/tick" \
             "${hdrs[@]}" \
             --max-time 120)
           echo "HTTP ${code}"
-          head -c 500 /tmp/analysis.json || true
+          head -c 800 /tmp/analysis.json || true
           echo
           if [ "${code}" = "401" ] || [ "${code}" = "403" ]; then
-            echo "::error::App still requires Cursor sign-in. Set Access to Public on Apps > enmyaku."
+            echo "::error::Private gate blocked analysis keepalive (HTTP ${code})."
+            exit 1
+          fi
+          if grep -qiE '<!doctype|sign_in_required|<html' /tmp/analysis.json; then
+            echo "::error::Got HTML/sign-in body instead of analysis tick JSON."
             exit 1
           fi
           case "${code}" in

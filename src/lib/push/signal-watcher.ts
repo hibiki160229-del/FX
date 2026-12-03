@@ -14,6 +14,7 @@ import {
   markAnnouncedServer,
   prependServerNotice,
 } from "./server-notices";
+import { saveWatchStatus } from "./watch-status";
 
 /** Server-side signal poll — works even when no browser tab is open. */
 export const SIGNAL_WATCH_MS = 60_000;
@@ -113,7 +114,7 @@ export async function tickSignalWatch(): Promise<{
   // Always manage open paper (TP/SL + floating/fixed PnL) even on quiet ticks.
   const managed = await tickPaperManagement();
 
-  return {
+  const result = {
     fired,
     pushed,
     paperOpened,
@@ -124,6 +125,17 @@ export async function tickSignalWatch(): Promise<{
     mark: managed.mark,
     intervals: series.map((s) => s.interval),
   };
+
+  // Durable heartbeat so desk/phone can see closed-PC updates are alive.
+  await saveWatchStatus({
+    fired: result.fired,
+    fixedUpserted: result.fixedUpserted,
+    paperOpened: result.paperOpened,
+    paperClosed: result.paperClosed,
+    mark: result.mark,
+  }).catch(() => {});
+
+  return result;
 }
 
 export function startSignalWatcher() {
