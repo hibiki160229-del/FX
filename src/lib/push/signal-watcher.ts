@@ -1,5 +1,10 @@
 import { buildEntryAlerts } from "@/lib/alerts";
 import {
+  autoEnterFromAlert,
+  tickPaperManagement,
+} from "@/lib/paper/auto-entry";
+import { isUsableMark } from "@/lib/paper/zones";
+import {
   collectMultiTfHints,
   type MultiTfBars,
 } from "@/lib/signals";
@@ -38,54 +43,68 @@ function barsForHint(
 export async function tickSignalWatch(): Promise<{
   fired: number;
   pushed: number;
+  paperOpened: number;
+  paperClosed: number;
+  fixedUpserted: number;
   intervals: string[];
 }> {
   const { series, hints } = await collectMultiTfHints();
-  if (series.length === 0 || hints.length === 0) {
-    return { fired: 0, pushed: 0, intervals: [] };
-  }
-
   let fired = 0;
   let pushed = 0;
+  let paperOpened = 0;
 
-  // Build entry alerts per TF so chart-confirm uses that TF's bars.
-  const byInterval = new Map<string, typeof hints>();
-  for (const h of hints) {
-    const key = h.interval ?? "unknown";
-    const list = byInterval.get(key) ?? [];
-    list.push(h);
-    byInterval.set(key, list);
-  }
+  if (series.length > 0 && hints.length > 0) {
+    // Build entry alerts per TF so chart-confirm uses that TF's bars.
+    const byInterval = new Map<string, typeof hints>();
+    for (const h of hints) {
+      const key = h.interval ?? "unknown";
+      const list = byInterval.get(key) ?? [];
+      list.push(h);
+      byInterval.set(key, list);
+    }
 
-  for (const [interval, tfHints] of byInterval) {
-    const pack = barsForHint(series, interval);
-    if (!pack || pack.bars.length < 30) continue;
-    const mark = pack.bars[pack.bars.length - 1]?.close ?? 0;
-    const alerts = buildEntryAlerts(tfHints, pack.bars, mark);
+    for (const [interval, tfHints] of byInterval) {
+      const pack = barsForHint(series, interval);
+      if (!pack || pack.bars.length < 30) continue;
+      const mark = pack.bars[pack.bars.length - 1]?.close ?? 0;
+      const alerts = buildEntryAlerts(tfHints, pack.bars, mark);
 
-    for (const alert of alerts) {
-      const sideKey = `side:${interval}:${alert.side}`;
-      const alertKey = `${interval}:${alert.id}`;
-      if (!canAnnounceServer(alertKey) || !canAnnounceServer(sideKey)) continue;
-      markAnnouncedServer(alertKey);
-      markAnnouncedServer(sideKey);
+      for (const alert of alerts) {
+        const sideKey = `side:${interval}:${alert.side}`;
+        const alertKey = `${interval}:${alert.id}`;
+        if (!canAnnounceServer(alertKey) || !canAnnounceServer(sideKey)) continue;
+        markAnnouncedServer(alertKey);
+        markAnnouncedServer(sideKey);
 
-      await prependServerNotice(alert);
-      fired += 1;
+        await prependServerNotice(alert);
+        fired += 1;
 
-      const result = await sendPushToAll({
-        title: `マネーゲーム — ${alert.labelJa}エントリー（${interval}）`,
-        body: `入 ${alert.entryPrice.toFixed(3)} / 利確 ${alert.takeProfit.toFixed(3)} / 損切 ${alert.stopLoss.toFixed(3)}（${alert.rewardR}R）`,
-        url: "/#notices",
-        tag: alertKey,
-      });
-      pushed += result.sent;
+        // Durable virtual fill — does not require an open browser tab.
+        const fill = await autoEnterFromAlert(alert, {
+          price: isUsableMark(mark) ? mark : alert.entryPrice,
+        });
+        if (fill.opened) paperOpened += 1;
+
+        const result = await sendPushToAll({
+          title: `マネーゲーム — ${alert.labelJa}エントリー（${interval}）`,
+          body: `入 ${alert.entryPrice.toFixed(3)} / 利確 ${alert.takeProfit.toFixed(3)} / 損切 ${alert.stopLoss.toFixed(3)}（${alert.rewardR}R）`,
+          url: "/#notices",
+          tag: alertKey,
+        });
+        pushed += result.sent;
+      }
     }
   }
+
+  // Always manage open paper (TP/SL + 固定仮損益) even on quiet signal ticks.
+  const managed = await tickPaperManagement();
 
   return {
     fired,
     pushed,
+    paperOpened,
+    paperClosed: managed.closed.length,
+    fixedUpserted: managed.fixedUpserted,
     intervals: series.map((s) => s.interval),
   };
 }

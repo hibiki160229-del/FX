@@ -129,6 +129,7 @@ export function TradingDesk({ initial }: Props) {
   const inFlight = useRef(false);
   const autoCloseKey = useRef("");
   const uploadedLocalNotices = useRef(false);
+  const uploadedLocalPaper = useRef(false);
 
   useEffect(() => {
     setPaper(loadPaperState());
@@ -136,7 +137,24 @@ export function TradingDesk({ initial }: Props) {
     setNotices(loadNotices());
   }, []);
 
-  // Pull server お知らせ + fixed PnL (cross-device; localStorage is per-browser).
+  const adoptServerPaper = useCallback((remote: PaperState | null | undefined) => {
+    if (!remote) return;
+    setPaper((prev) => {
+      const local = prev ?? loadPaperState();
+      if (remote.updatedAt < local.updatedAt) return local;
+      if (
+        remote.updatedAt === local.updatedAt &&
+        remote.positions.length + remote.history.length <
+          local.positions.length + local.history.length
+      ) {
+        return local;
+      }
+      savePaperState(remote);
+      return remote;
+    });
+  }, []);
+
+  // Pull server お知らせ + fixed PnL + paper (cross-device; localStorage is per-browser).
   // Also push this device's local feed once so phone can catch up after deploy.
   useEffect(() => {
     let cancelled = false;
@@ -174,6 +192,23 @@ export function TradingDesk({ initial }: Props) {
       }
     };
 
+    const uploadLocalPaperOnce = async (remote: PaperState | undefined) => {
+      if (uploadedLocalPaper.current) return;
+      uploadedLocalPaper.current = true;
+      const local = loadPaperState();
+      const remoteEmpty =
+        !remote ||
+        (remote.positions.length === 0 && remote.history.length === 0);
+      const localHasBook =
+        local.positions.length > 0 || local.history.length > 0;
+      if (!remoteEmpty || !localHasBook) return;
+      await fetchApiJson<{ paper?: PaperState }>("/api/paper", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paper: local }),
+      });
+    };
+
     const sync = async () => {
       const local = loadNotices();
       await uploadLocal(local);
@@ -182,6 +217,7 @@ export function TradingDesk({ initial }: Props) {
       const result = await fetchApiJson<{
         notices: SignalNotice[];
         fixedPnl?: FixedPnlRemoteRow[];
+        paper?: PaperState;
       }>("/api/signals/recent", { cache: "no-store" });
       if (cancelled) return;
       if (!result.ok) {
@@ -201,6 +237,9 @@ export function TradingDesk({ initial }: Props) {
       if (Array.isArray(result.data.fixedPnl)) {
         setRemoteFixed(result.data.fixedPnl);
       }
+      await uploadLocalPaperOnce(result.data.paper);
+      if (cancelled) return;
+      adoptServerPaper(result.data.paper);
     };
 
     void sync();
@@ -216,7 +255,7 @@ export function TradingDesk({ initial }: Props) {
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("focus", onVis);
     };
-  }, []);
+  }, [adoptServerPaper]);
 
   // Surface desk-core + HOLD packs on 5m/15m/30m/1h (floors unchanged).
   useEffect(() => {
@@ -312,17 +351,37 @@ export function TradingDesk({ initial }: Props) {
   const updatedAt = liveQuote?.time ?? payload.asOf;
   const intervalJa = intervalLabelJa(payload.interval);
 
-  const commitPaper = useCallback((next: PaperState, message?: string) => {
-    savePaperState(next);
-    setPaper(next);
-    if (message) {
-      setDeskFlash(message);
-      window.setTimeout(() => setDeskFlash(null), 2800);
-    }
-  }, []);
+  const persistPaperRemote = useCallback((next: PaperState) => {
+    void fetchApiJson<{ paper?: PaperState; accepted?: boolean }>(
+      "/api/paper",
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paper: next }),
+      },
+    ).then((result) => {
+      if (result.ok && result.data.paper) {
+        adoptServerPaper(result.data.paper);
+      }
+    });
+  }, [adoptServerPaper]);
+
+  const commitPaper = useCallback(
+    (next: PaperState, message?: string) => {
+      savePaperState(next);
+      setPaper(next);
+      persistPaperRemote(next);
+      if (message) {
+        setDeskFlash(message);
+        window.setTimeout(() => setDeskFlash(null), 2800);
+      }
+    },
+    [persistPaperRemote],
+  );
 
   // Auto TP/SL only against a live quote mid — never the SSR/OHLCV last
   // close alone (WEB refresh can be past TP/SL while the true mid is not).
+  // Server watcher also closes while the tab is gone; this keeps the open desk snappy.
   const liveMid =
     liveQuote && isUsableMark(liveQuote.mid) ? liveQuote.mid : null;
   useEffect(() => {
@@ -345,11 +404,17 @@ export function TradingDesk({ initial }: Props) {
   const tradeFromAlert = useCallback(
     (alert: EntryAlert) => {
       if (!paper || !Number.isFinite(mark) || mark <= 0) return;
+      if (paper.positions.some((p) => p.sourceAlertId === alert.id)) {
+        setDeskFlash("このシグナルは既に自動ペーパー発注済みです");
+        window.setTimeout(() => setDeskFlash(null), 2200);
+        return;
+      }
       const side = alert.side === "long" ? "buy" : "sell";
       const next = openMarket(paper, side, DEFAULT_SIGNAL_LOTS, mark, {
         takeProfit: alert.takeProfit,
         stopLoss: alert.stopLoss,
         note: `シグナル・${alert.title}`,
+        sourceAlertId: alert.id,
       });
       if (next === paper) {
         setDeskFlash("注文を受け付けられませんでした（レートまたはロットを確認）");
@@ -366,18 +431,34 @@ export function TradingDesk({ initial }: Props) {
     [paper, mark, commitPaper],
   );
 
-  const pushNotice = useCallback((alert: EntryAlert) => {
-    setNotices((prev) => {
-      const { items, added } = prependNotice(prev, alert);
-      return added ? items : prev;
-    });
-    // Fan-out to phone: persist server notice + Web Push
-    void fetch("/api/signals/notice", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ alert }),
-    }).catch(() => {});
-  }, []);
+  const pushNotice = useCallback(
+    (alert: EntryAlert) => {
+      setNotices((prev) => {
+        const { items, added } = prependNotice(prev, alert);
+        return added ? items : prev;
+      });
+      // Fan-out: durable notice + auto paper fill + Web Push
+      void fetchApiJson<{
+        paper?: PaperState;
+        paperOpened?: boolean;
+      }>("/api/signals/notice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ alert }),
+      }).then((result) => {
+        if (result.ok && result.data.paper) {
+          adoptServerPaper(result.data.paper);
+          if (result.data.paperOpened) {
+            setDeskFlash(
+              `${alert.labelJa}を自動ペーパー発注しました（タブを閉じても記録されます）`,
+            );
+            window.setTimeout(() => setDeskFlash(null), 3200);
+          }
+        }
+      });
+    },
+    [adoptServerPaper],
+  );
 
   const tradeFromNotice = useCallback(
     (notice: SignalNotice) => {
@@ -695,8 +776,7 @@ export function TradingDesk({ initial }: Props) {
             mark={mark}
             bars={liveBars}
             onChange={(next) => {
-              savePaperState(next);
-              setPaper(next);
+              commitPaper(next);
             }}
           />
         ) : (
