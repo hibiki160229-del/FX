@@ -29,9 +29,6 @@ export default async function Home() {
           <h1 className="hero__headline">
             ドル円の流れを、静かに読む。
           </h1>
-          <p className="hero__lead">
-            準リアルタイムのチャートと、通過したテクニカルだけが残るデスク。
-          </p>
           <div className="hero__cta">
             <a className="btn btn--primary" href="#desk">
               デスクを開く
