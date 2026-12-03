@@ -1,4 +1,4 @@
-/* 円脈 ENMYAKU — service worker (Web Push + offline shell hint) */
+/* マネーゲーム — service worker (Web Push + offline shell hint) */
 self.addEventListener("install", (event) => {
   self.skipWaiting();
   event.waitUntil(Promise.resolve());
@@ -10,7 +10,7 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("push", (event) => {
   let data = {
-    title: "円脈",
+    title: "マネーゲーム",
     body: "新しいシグナルがあります",
     url: "/#notices",
     tag: "enmyaku-signal",
@@ -30,7 +30,7 @@ self.addEventListener("push", (event) => {
   }
 
   event.waitUntil(
-    self.registration.showNotification(data.title || "円脈", {
+    self.registration.showNotification(data.title || "マネーゲーム", {
       body: data.body || "",
       tag: data.tag || "enmyaku-signal",
       data: { url: data.url || "/#notices" },

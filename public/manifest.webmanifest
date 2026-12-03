@@ -1,6 +1,6 @@
 {
-  "name": "円脈 ENMYAKU",
-  "short_name": "円脈",
+  "name": "マネーゲーム",
+  "short_name": "マネーゲーム",
   "description": "USD/JPY テクニカル分析・ペーパー取引・シグナル通知",
   "start_url": "/",
   "scope": "/",

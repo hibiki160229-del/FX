@@ -16,15 +16,14 @@ export default async function Home() {
 
   return (
     <main className="page">
-      <section className="hero" aria-label="円脈">
+      <section className="hero" aria-label="マネーゲーム">
         <HeroChartBackground bars={heroInitial.bars} />
         <div className="hero__atmosphere" aria-hidden />
         <div className="hero__veil" aria-hidden />
         <div className="hero__grain" aria-hidden />
         <div className="hero__content">
           <p className="hero__brand">
-            <span className="hero__brand-ja">円脈</span>
-            <span className="hero__brand-en">ENMYAKU</span>
+            <span className="hero__brand-ja">マネーゲーム</span>
           </p>
           <h1 className="hero__headline">
             このゲームには必勝法がある
@@ -48,7 +47,7 @@ export default async function Home() {
 
       <footer className="footer">
         <p>
-          円脈 ENMYAKU — 学習・検証用のペーパー取引。リアルマネー・ブローカー自動発注は対象外。価格は
+          マネーゲーム — 学習・検証用のペーパー取引。リアルマネー・ブローカー自動発注は対象外。価格は
           Yahoo 準リアルタイム、足は Twelve Data（キー時）／Yahoo。
         </p>
       </footer>

@@ -201,7 +201,7 @@ export async function POST(req: Request) {
     if (!already) {
       await prependServerNotice(alert);
       const push = await sendPushToAll({
-        title: `円脈 — ${alert.labelJa}エントリー`,
+        title: `マネーゲーム — ${alert.labelJa}エントリー`,
         body: `入 ${alert.entryPrice.toFixed(3)} / 利確 ${alert.takeProfit.toFixed(3)} / 損切 ${alert.stopLoss.toFixed(3)}（${alert.rewardR}R）`,
         url: "/#notices",
         tag: alert.id,
