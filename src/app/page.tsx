@@ -1,34 +1,43 @@
-import { HeroChartBackground } from "@/components/HeroChartBackground";
 import { TradingDesk } from "@/components/TradingDesk";
 import { fetchUsdJpyOhlcv } from "@/lib/data/fetch-ohlcv";
 import {
   DESK_OHLCV_INTERVAL,
   DESK_OHLCV_RANGE,
-  HERO_OHLCV_INTERVAL,
-  HERO_OHLCV_RANGE,
 } from "@/lib/realtime/config";
 
 export default async function Home() {
-  const [deskInitial, heroInitial] = await Promise.all([
-    fetchUsdJpyOhlcv(DESK_OHLCV_RANGE, DESK_OHLCV_INTERVAL),
-    fetchUsdJpyOhlcv(HERO_OHLCV_RANGE, HERO_OHLCV_INTERVAL),
-  ]);
+  const deskInitial = await fetchUsdJpyOhlcv(
+    DESK_OHLCV_RANGE,
+    DESK_OHLCV_INTERVAL,
+  );
 
   return (
     <main className="page">
       <section className="hero" aria-label="マネーゲーム">
-        <HeroChartBackground bars={heroInitial.bars} />
+        {/* Full-bleed MONEY GAME cover: mask over chart, brand-first titles */}
+        <div className="hero__cover" aria-hidden>
+          <picture>
+            <source
+              media="(min-width: 900px)"
+              srcSet="/hero-cover/money-game-cover-wide.jpg"
+            />
+            <img
+              className="hero__cover-img"
+              src="/hero-cover/money-game-cover.jpg"
+              alt=""
+              width={1200}
+              height={1600}
+              decoding="async"
+              fetchPriority="high"
+            />
+          </picture>
+        </div>
         <div className="hero__atmosphere" aria-hidden />
         <div className="hero__veil" aria-hidden />
         <div className="hero__grain" aria-hidden />
         <div className="hero__content">
-          <p className="hero__brand">
-            <span className="hero__brand-ja">マネーゲーム</span>
-          </p>
-          <h1 className="hero__headline">
-            このゲームには必勝法がある
-            <br />
-            ドル円の流れを、静かに読む。
+          <h1 className="sr-only">
+            マネーゲーム — このゲームには必勝法がある。チャートの流れを、静かに読む。
           </h1>
           <div className="hero__cta">
             <a className="btn btn--primary" href="#desk">
