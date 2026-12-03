@@ -1938,6 +1938,12 @@ a {
   font-size: 1.05rem;
 }
 
+.pnl__mark-note {
+  margin-left: 0.35rem;
+  font-size: 0.75rem;
+  color: rgba(232, 240, 242, 0.4);
+}
+
 .pnl__lead {
   margin: 0 0 1.15rem;
   font-size: 0.86rem;

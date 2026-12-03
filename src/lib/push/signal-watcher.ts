@@ -18,16 +18,27 @@ import {
 /** Server-side signal poll — works even when no browser tab is open. */
 export const SIGNAL_WATCH_MS = 60_000;
 
+/**
+ * Denser open MTM / TP-SL tick — floating シグナル仮損益 + 建玉含み損益
+ * refresh without waiting for the full signal scan.
+ */
+export const FLOATING_PNL_WATCH_MS = 15_000;
+
 const g = globalThis as typeof globalThis & {
   __enmyakuSignalWatcher?: {
     started: boolean;
     timer: ReturnType<typeof setInterval> | null;
+    mtmTimer: ReturnType<typeof setInterval> | null;
   };
 };
 
 function state() {
   if (!g.__enmyakuSignalWatcher) {
-    g.__enmyakuSignalWatcher = { started: false, timer: null };
+    g.__enmyakuSignalWatcher = {
+      started: false,
+      timer: null,
+      mtmTimer: null,
+    };
   }
   return g.__enmyakuSignalWatcher;
 }
@@ -46,6 +57,9 @@ export async function tickSignalWatch(): Promise<{
   paperOpened: number;
   paperClosed: number;
   fixedUpserted: number;
+  floatingSignals: number;
+  floatingPositions: number;
+  mark: number | null;
   intervals: string[];
 }> {
   const { series, hints } = await collectMultiTfHints();
@@ -76,10 +90,10 @@ export async function tickSignalWatch(): Promise<{
         markAnnouncedServer(alertKey);
         markAnnouncedServer(sideKey);
 
+        // Entry moment with app closed: durable notice + paper fill + push.
         await prependServerNotice(alert);
         fired += 1;
 
-        // Durable virtual fill — does not require an open browser tab.
         const fill = await autoEnterFromAlert(alert, {
           price: isUsableMark(mark) ? mark : alert.entryPrice,
         });
@@ -96,7 +110,7 @@ export async function tickSignalWatch(): Promise<{
     }
   }
 
-  // Always manage open paper (TP/SL + 固定仮損益) even on quiet signal ticks.
+  // Always manage open paper (TP/SL + floating/fixed PnL) even on quiet ticks.
   const managed = await tickPaperManagement();
 
   return {
@@ -105,6 +119,9 @@ export async function tickSignalWatch(): Promise<{
     paperOpened,
     paperClosed: managed.closed.length,
     fixedUpserted: managed.fixedUpserted,
+    floatingSignals: managed.floating?.signals.length ?? 0,
+    floatingPositions: managed.floating?.positions.length ?? 0,
+    mark: managed.mark,
     intervals: series.map((s) => s.interval),
   };
 }
@@ -122,4 +139,12 @@ export function startSignalWatcher() {
   s.timer = setInterval(() => {
     void tickSignalWatch().catch(() => {});
   }, SIGNAL_WATCH_MS);
+
+  // Denser MTM so シグナル仮損益 keeps moving while the desk is closed.
+  setTimeout(() => {
+    void tickPaperManagement().catch(() => {});
+  }, 12_000);
+  s.mtmTimer = setInterval(() => {
+    void tickPaperManagement().catch(() => {});
+  }, FLOATING_PNL_WATCH_MS);
 }

@@ -2,12 +2,15 @@
 
 import { LOT_JPY_NOTIONAL, realizedPnl } from "@/lib/paper/broker";
 import { isUsableMark, zoneAwarePnl, type LevelZone } from "@/lib/paper/pnl";
+import type { FloatingPnlState } from "@/lib/push/floating-pnl-store";
 import type { PaperState, TradeLogEntry } from "@/lib/types";
 import { useMemo } from "react";
 
 type Props = {
   mark: number;
   paper: PaperState | null;
+  markSource?: "live" | "server" | "bar" | "none";
+  remoteFloating?: FloatingPnlState | null;
 };
 
 function yen(n: number) {
@@ -48,7 +51,12 @@ function closedTrades(history: TradeLogEntry[]) {
   return history.filter((t) => t.pnl !== 0);
 }
 
-export function PnlTracker({ mark, paper }: Props) {
+export function PnlTracker({
+  mark,
+  paper,
+  markSource = "none",
+  remoteFloating = null,
+}: Props) {
   const markOk = isUsableMark(mark);
 
   const positions = useMemo(() => paper?.positions ?? [], [paper]);
@@ -69,12 +77,21 @@ export function PnlTracker({ mark, paper }: Props) {
     );
   }, [positions, mark, markOk]);
 
-  const openUpnl = useMemo(
-    () => positionRows.reduce((sum, r) => sum + r.pnl, 0),
-    [positionRows],
-  );
+  const openUpnl = useMemo(() => {
+    if (positionRows.length > 0) {
+      return positionRows.reduce((sum, r) => sum + r.pnl, 0);
+    }
+    // Paper not hydrated yet — use always-on server open MTM total.
+    return (remoteFloating?.positions ?? []).reduce((sum, r) => sum + r.pnl, 0);
+  }, [positionRows, remoteFloating]);
   const anyFrozen = positionRows.some((r) => r.frozen);
   const frozenCount = positionRows.filter((r) => r.frozen).length;
+  const markNote =
+    markSource === "server"
+      ? "（サーバー常時更新）"
+      : markSource === "bar"
+        ? "（足の終値）"
+        : null;
 
   return (
     <section className="pnl" id="pnl-tracker" aria-label="損益">
@@ -82,6 +99,9 @@ export function PnlTracker({ mark, paper }: Props) {
         <h2 className="pnl__title">損益</h2>
         <p className="pnl__mark">
           現在値 <strong>{markOk ? formatPx(mark) : "—"}</strong>
+          {markNote ? (
+            <span className="pnl__mark-note"> {markNote}</span>
+          ) : null}
         </p>
       </header>
       <p className="pnl__lead">
