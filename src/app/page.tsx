@@ -17,18 +17,29 @@ export default async function Home() {
   return (
     <main className="page">
       <section className="hero" aria-label="マネーゲーム">
+        {/* Live chart plane — larger/brighter, moves under the mask */}
         <HeroChartBackground bars={heroInitial.bars} />
         <div className="hero__atmosphere" aria-hidden />
+        {/*
+          Transparent mask + MONEY-GAME titles + right-side copy.
+          Voids let the animated chart read around/behind the mask.
+        */}
+        <div className="hero__cover" aria-hidden>
+          <img
+            className="hero__cover-mask"
+            src="/hero-cover/money-game-mask.png"
+            alt=""
+            width={1200}
+            height={1600}
+            decoding="async"
+            fetchPriority="high"
+          />
+        </div>
         <div className="hero__veil" aria-hidden />
         <div className="hero__grain" aria-hidden />
         <div className="hero__content">
-          <p className="hero__brand">
-            <span className="hero__brand-ja">マネーゲーム</span>
-          </p>
-          <h1 className="hero__headline">
-            このゲームには必勝法がある
-            <br />
-            ドル円の流れを、静かに読む。
+          <h1 className="sr-only">
+            マネーゲーム — このゲームには必勝法がある。チャートの流れを、静かに読む。
           </h1>
           <div className="hero__cta">
             <a className="btn btn--primary" href="#desk">
