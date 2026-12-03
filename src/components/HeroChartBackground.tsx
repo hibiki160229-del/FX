@@ -70,12 +70,12 @@ export function HeroChartBackground({ bars }: Props) {
     const slice = bars.length > 90 ? bars.slice(-90) : bars;
 
     const candle = chart.addSeries(CandlestickSeries, {
-      upColor: "rgba(47, 212, 168, 0.78)",
-      downColor: "rgba(255, 122, 110, 0.72)",
-      borderUpColor: "rgba(110, 236, 196, 0.95)",
-      borderDownColor: "rgba(255, 150, 138, 0.9)",
-      wickUpColor: "rgba(47, 212, 168, 0.7)",
-      wickDownColor: "rgba(255, 122, 110, 0.65)",
+      upColor: "rgba(47, 212, 168, 0.9)",
+      downColor: "rgba(255, 122, 110, 0.86)",
+      borderUpColor: "rgba(110, 236, 196, 1)",
+      borderDownColor: "rgba(255, 150, 138, 0.98)",
+      wickUpColor: "rgba(47, 212, 168, 0.85)",
+      wickDownColor: "rgba(255, 122, 110, 0.8)",
       lastValueVisible: false,
       priceLineVisible: false,
     });
@@ -92,14 +92,14 @@ export function HeroChartBackground({ bars }: Props) {
     const e21 = ema(slice, 21);
     const e55 = ema(slice, 55);
     const trendFast = chart.addSeries(LineSeries, {
-      color: "rgba(180, 236, 255, 0.78)",
+      color: "rgba(180, 236, 255, 0.88)",
       lineWidth: 2,
       lastValueVisible: false,
       priceLineVisible: false,
       crosshairMarkerVisible: false,
     });
     const trendSlow = chart.addSeries(LineSeries, {
-      color: "rgba(168, 224, 212, 0.45)",
+      color: "rgba(168, 224, 212, 0.55)",
       lineWidth: 2,
       lastValueVisible: false,
       priceLineVisible: false,
@@ -115,8 +115,10 @@ export function HeroChartBackground({ bars }: Props) {
     trendSlow.setData(toLine(e55));
 
     candle.priceScale().applyOptions({
-      scaleMargins: { top: 0.12, bottom: 0.08 },
+      // Larger candles in the hero plane
+      scaleMargins: { top: 0.08, bottom: 0.05 },
     });
+    chart.timeScale().applyOptions({ barSpacing: 16 });
     chart.timeScale().fitContent();
 
     let raf = 0;
@@ -125,7 +127,7 @@ export function HeroChartBackground({ bars }: Props) {
       if (!start) start = ts;
       const t = (ts - start) / 1000;
       // Slow breathing of bar spacing — presence without distraction
-      const spacing = 14 + Math.sin(t / 8) * 1.15;
+      const spacing = 16 + Math.sin(t / 7.5) * 1.45;
       chart.timeScale().applyOptions({ barSpacing: spacing });
       raf = requestAnimationFrame(tick);
     };

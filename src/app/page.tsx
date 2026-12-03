@@ -1,38 +1,40 @@
+import { HeroChartBackground } from "@/components/HeroChartBackground";
 import { TradingDesk } from "@/components/TradingDesk";
 import { fetchUsdJpyOhlcv } from "@/lib/data/fetch-ohlcv";
 import {
   DESK_OHLCV_INTERVAL,
   DESK_OHLCV_RANGE,
+  HERO_OHLCV_INTERVAL,
+  HERO_OHLCV_RANGE,
 } from "@/lib/realtime/config";
 
 export default async function Home() {
-  const deskInitial = await fetchUsdJpyOhlcv(
-    DESK_OHLCV_RANGE,
-    DESK_OHLCV_INTERVAL,
-  );
+  const [deskInitial, heroInitial] = await Promise.all([
+    fetchUsdJpyOhlcv(DESK_OHLCV_RANGE, DESK_OHLCV_INTERVAL),
+    fetchUsdJpyOhlcv(HERO_OHLCV_RANGE, HERO_OHLCV_INTERVAL),
+  ]);
 
   return (
     <main className="page">
       <section className="hero" aria-label="マネーゲーム">
-        {/* Full-bleed MONEY GAME cover: mask over chart, brand-first titles */}
-        <div className="hero__cover" aria-hidden>
-          <picture>
-            <source
-              media="(min-width: 900px)"
-              srcSet="/hero-cover/money-game-cover-wide.jpg"
-            />
-            <img
-              className="hero__cover-img"
-              src="/hero-cover/money-game-cover.jpg"
-              alt=""
-              width={1200}
-              height={1600}
-              decoding="async"
-              fetchPriority="high"
-            />
-          </picture>
-        </div>
+        {/* Live chart plane — larger/brighter, moves under the mask */}
+        <HeroChartBackground bars={heroInitial.bars} />
         <div className="hero__atmosphere" aria-hidden />
+        {/*
+          Transparent mask + MONEY-GAME titles + right-side copy.
+          Voids let the animated chart read around/behind the mask.
+        */}
+        <div className="hero__cover" aria-hidden>
+          <img
+            className="hero__cover-mask"
+            src="/hero-cover/money-game-mask.png"
+            alt=""
+            width={1200}
+            height={1600}
+            decoding="async"
+            fetchPriority="high"
+          />
+        </div>
         <div className="hero__veil" aria-hidden />
         <div className="hero__grain" aria-hidden />
         <div className="hero__content">
