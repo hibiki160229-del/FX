@@ -107,12 +107,25 @@ Cursor アプリはアイドルで休止しうるため、GitHub Actions（`.git
 
 **重要:** keepalive が 401 `sign_in_required` のまま失敗していると、PCを閉じたあとのお知らせ／固定仮損益は止まります（履歴もサーバー側で増えません）。
 
+公式ドキュメント（[Apps](https://cursor.com/docs/cloud-agent/apps)）では、Private アプリへのスクリプトアクセスは **次のヘッダだけ**です（`Authorization: Bearer` は `api.cursor.com` 用で、`*.apps.grok.bot` では使いません）:
+
+```bash
+curl -H "x-cursor-app-token: $CURSOR_API_KEY" https://enmyaku.apps.grok.bot/api/signals/tick
+```
+
 ### セットアップ（推奨・キー不要）
 
-1. Cursor → **Apps → enmyaku** → Overview の **Access** を **Public** にする  
+1. Apps dashboard → **enmyaku** → **Access** → **Who can access** → **Public**  
 2. GitHub Actions で `keepalive` を **Run workflow** → JSON に `"ok": true` を確認  
 
-（任意）Private のままにする場合は **Open apps** 権限付き API キーを GitHub Secret `CURSOR_API_KEY`（または `ENMYAKU_KEEPALIVE_TOKEN`）に置く。通常の Dashboard API Key では **401** のまま watcher は動きません。
+### Private のまま API キーで起こす場合
+
+1. Dashboard → **API Keys** → **User** タブで、**アプリ所有者本人**の Personal API key を新規作成し、表示された値をそのままコピー（表のマスク値は不可）  
+2. チーム利用時: Apps dashboard のチーム管理者設定で **Allow API keys opening apps** を **ON**（オフだと正しいキーでも 401）  
+3. GitHub → FX → Settings → Secrets and variables → Actions → `CURSOR_API_KEY`（または `ENMYAKU_KEEPALIVE_TOKEN`）をその値で更新（末尾改行なし）  
+4. Actions → **keepalive** → **Run workflow** → `"ok": true`  
+
+コード側の in-process `setInterval` だけでは、ホストがアイドル休止すると止まります。プラットフォーム公式の「ゲートを通らない内部 cron」はドキュメント上ありません。
 
 ## スコープ外（v1）
 
