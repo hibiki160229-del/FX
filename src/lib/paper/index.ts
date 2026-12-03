@@ -7,6 +7,7 @@ export {
   createInitialPaperState,
   equity,
   openMarket,
+  paperBookSize,
   realizedPnl,
   unrealizedPnl,
   type OpenMarketOpts,

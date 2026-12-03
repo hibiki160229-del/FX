@@ -7,6 +7,11 @@ import {
   type SignalNotice,
 } from "@/lib/notices";
 import { isUsableMark, zoneAwarePnl, type LevelZone } from "@/lib/paper/pnl";
+import {
+  loadFixedPnlLocal,
+  mergeFixedPnlRows,
+  saveFixedPnlLocal,
+} from "@/lib/pnl/fixed-storage";
 import type { PaperState } from "@/lib/types";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
@@ -84,7 +89,18 @@ export function FixedPnlPanel({ mark, notices, paper, remoteFixed = [] }: Props)
   const positions = useMemo(() => paper?.positions ?? [], [paper]);
   const lastPublish = useRef("");
   const lastPublishAt = useRef(0);
-  const pendingPayload = useRef<object[] | null>(null);
+  const pendingPayload = useRef<
+    {
+      key: string;
+      title: string;
+      when: number;
+      zone: "tp" | "sl";
+      pnl: number;
+      kind: "signal" | "position";
+      side: "long" | "short" | "buy" | "sell";
+      valuedAt: number;
+    }[] | null
+  >(null);
   const pendingTimer = useRef<number | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyPanelId = useId();
@@ -168,6 +184,8 @@ export function FixedPnlPanel({ mark, notices, paper, remoteFixed = [] }: Props)
       if (nextSig === lastPublish.current) return;
       lastPublish.current = nextSig;
       lastPublishAt.current = Date.now();
+      // Mirror to device cache so a later Postgres wipe can catch-up restore.
+      saveFixedPnlLocal(mergeFixedPnlRows(loadFixedPnlLocal(), items));
       void fetchApiJson("/api/pnl/fixed", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

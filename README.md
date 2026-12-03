@@ -102,15 +102,17 @@ npm run dev
 
 Cursor アプリはアイドルで休止しうるため、GitHub Actions（`.github/workflows/keepalive.yml`）が **5分ごと**に次を叩きます。
 
-- `POST /api/signals/tick` — シグナル監視＋プッシュ
+- `POST /api/signals/tick` — シグナル監視＋仮想発注＋固定/浮動仮損益＋プッシュ
 - `POST /api/analysis/tick` — 常時分析の keepalive
+
+**重要:** keepalive が 401 `sign_in_required` のまま失敗していると、PCを閉じたあとのお知らせ／固定仮損益は止まります（履歴もサーバー側で増えません）。
 
 ### セットアップ（推奨・キー不要）
 
 1. Cursor → **Apps → enmyaku** → Overview の **Access** を **Public** にする  
-2. GitHub Actions で `keepalive` を **Run workflow** → `HTTP 200` を確認  
+2. GitHub Actions で `keepalive` を **Run workflow** → JSON に `"ok": true` を確認  
 
-（任意）Private のままにする場合は Open apps 権限付き API キーを GitHub Secret `CURSOR_API_KEY` に置く。通常の Dashboard API Key では 401/403 になります。
+（任意）Private のままにする場合は **Open apps** 権限付き API キーを GitHub Secret `CURSOR_API_KEY`（または `ENMYAKU_KEEPALIVE_TOKEN`）に置く。通常の Dashboard API Key では **401** のまま watcher は動きません。
 
 ## スコープ外（v1）
 

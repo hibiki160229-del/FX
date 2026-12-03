@@ -65,7 +65,10 @@ export function sanitizePaperState(raw: unknown): PaperState | null {
   const history = parsed.history
     .map(sanitizeHistory)
     .filter((t): t is TradeLogEntry => t != null);
-  const updatedAt = coerceFinite(parsed.updatedAt) ?? Date.now();
+  const empty = positions.length === 0 && history.length === 0;
+  // Empty shells default to 0 so they never outrank durable server history.
+  const updatedAt =
+    coerceFinite(parsed.updatedAt) ?? (empty ? 0 : Date.now());
   return { balance, positions, history, updatedAt };
 }
 

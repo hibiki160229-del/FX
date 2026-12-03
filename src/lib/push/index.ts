@@ -41,3 +41,8 @@ export {
   startSignalWatcher,
   tickSignalWatch,
 } from "./signal-watcher";
+export {
+  loadWatchStatus,
+  saveWatchStatus,
+  type WatchStatus,
+} from "./watch-status";

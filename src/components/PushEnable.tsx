@@ -11,6 +11,11 @@ type Status =
   | "on"
   | "error";
 
+type Props = {
+  /** Last successful server watcher/keepalive tick (ms). */
+  watcherAt?: number | null;
+};
+
 function urlBase64ToUint8Array(base64String: string) {
   const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
   const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
@@ -34,7 +39,21 @@ function isStandalone() {
   );
 }
 
-export function PushEnable() {
+function formatWatcherAt(ms: number) {
+  try {
+    return new Intl.DateTimeFormat("ja-JP", {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: "Asia/Tokyo",
+    }).format(new Date(ms));
+  } catch {
+    return new Date(ms).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" });
+  }
+}
+
+export function PushEnable({ watcherAt = null }: Props) {
   const [status, setStatus] = useState<Status>("loading");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -175,6 +194,17 @@ export function PushEnable() {
       </div>
       <p className="push__lead">
         サーバーが約1分ごとにシグナルを監視し、仮想エントリー・利確／損切・シグナル仮損益も更新します。デスクを閉じていても、買い／売りをプッシュします。
+        {watcherAt != null && watcherAt > 0 ? (
+          <>
+            {" "}
+            最終サーバー更新: {formatWatcherAt(watcherAt)}（Asia/Tokyo）。
+          </>
+        ) : (
+          <>
+            {" "}
+            最終サーバー更新が未確認です。keepalive が生きていない可能性があります。
+          </>
+        )}
       </p>
 
       {status === "ios-install" && (

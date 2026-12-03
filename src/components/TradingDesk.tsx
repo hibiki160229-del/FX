@@ -33,9 +33,16 @@ import {
 import {
   applyTakeProfitStopLoss,
   openMarket,
+  paperBookSize,
 } from "@/lib/paper/broker";
 import { isUsableMark } from "@/lib/paper/zones";
 import { loadPaperState, savePaperState } from "@/lib/paper/storage";
+import {
+  loadFixedPnlLocal,
+  mergeFixedPnlRows,
+  saveFixedPnlLocal,
+  type FixedPnlLocalRow,
+} from "@/lib/pnl/fixed-storage";
 import type { FloatingPnlState } from "@/lib/push/floating-pnl-store";
 import {
   applyLiveMark,
@@ -128,29 +135,45 @@ export function TradingDesk({ initial }: Props) {
   const [noticeSync, setNoticeSync] = useState<
     "idle" | "ok" | "auth" | "error"
   >("idle");
+  const [watcherAt, setWatcherAt] = useState<number | null>(null);
   const [multiTfHints, setMultiTfHints] = useState<SignalHint[]>([]);
   const [multiTfAlerts, setMultiTfAlerts] = useState<EntryAlert[]>([]);
   const inFlight = useRef(false);
   const autoCloseKey = useRef("");
   const uploadedLocalNotices = useRef(false);
   const uploadedLocalPaper = useRef(false);
+  const uploadedLocalFixed = useRef(false);
 
   useEffect(() => {
     setPaper(loadPaperState());
     setRuleSet(loadSignalRuleSet());
     setNotices(loadNotices());
+    // Seed 固定仮損益 from device cache before server round-trip so a wiped
+    // / empty Postgres response cannot flash "履歴なし".
+    const cachedFixed = loadFixedPnlLocal();
+    if (cachedFixed.length > 0) {
+      setRemoteFixed(cachedFixed as FixedPnlRemoteRow[]);
+    }
   }, []);
 
   const adoptServerPaper = useCallback((remote: PaperState | null | undefined) => {
     if (!remote) return;
     setPaper((prev) => {
       const local = prev ?? loadPaperState();
+      const localSize = paperBookSize(local);
+      const remoteSize = paperBookSize(remote);
+      // Empty local shell must never block a richer durable book.
+      if (localSize === 0 && remoteSize > 0) {
+        savePaperState(remote);
+        return remote;
+      }
+      // Keep local history when remote is empty/sparse after a wipe.
+      if (remoteSize === 0 && localSize > 0) return local;
       if (remote.updatedAt < local.updatedAt) return local;
-      if (
-        remote.updatedAt === local.updatedAt &&
-        remote.positions.length + remote.history.length <
-          local.positions.length + local.history.length
-      ) {
+      if (remote.updatedAt === local.updatedAt && remoteSize < localSize) {
+        return local;
+      }
+      if (remote.updatedAt > local.updatedAt && remoteSize < localSize) {
         return local;
       }
       savePaperState(remote);
@@ -165,7 +188,6 @@ export function TradingDesk({ initial }: Props) {
 
     const uploadLocal = async (local: SignalNotice[]) => {
       if (uploadedLocalNotices.current || local.length === 0) return;
-      uploadedLocalNotices.current = true;
       const result = await fetchApiJson<{ ok?: boolean }>(
         "/api/signals/notice",
         {
@@ -191,31 +213,69 @@ export function TradingDesk({ initial }: Props) {
           }),
         },
       );
-      if (!result.ok && result.reason === "auth_required") {
+      if (result.ok) {
+        uploadedLocalNotices.current = true;
+      } else if (result.reason === "auth_required") {
         setNoticeSync("auth");
       }
     };
 
+    const uploadLocalFixedOnce = async (
+      remote: FixedPnlLocalRow[],
+      local: FixedPnlLocalRow[],
+    ) => {
+      if (uploadedLocalFixed.current) return;
+      const remoteKeys = new Set(remote.map((r) => r.key));
+      const missing = local.filter((r) => !remoteKeys.has(r.key));
+      if (missing.length === 0) {
+        uploadedLocalFixed.current = true;
+        return;
+      }
+      const result = await fetchApiJson<{ ok?: boolean }>("/api/pnl/fixed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          items: missing.map((r) => ({
+            key: r.key,
+            title: r.title,
+            when: r.when,
+            zone: r.zone,
+            pnl: r.pnl,
+            kind: r.kind,
+            side: r.side ?? "long",
+            valuedAt: r.valuedAt ?? r.when,
+          })),
+        }),
+      });
+      if (result.ok) uploadedLocalFixed.current = true;
+    };
+
     const uploadLocalPaperOnce = async (remote: PaperState | undefined) => {
       if (uploadedLocalPaper.current) return;
-      uploadedLocalPaper.current = true;
       const local = loadPaperState();
-      const remoteEmpty =
-        !remote ||
-        (remote.positions.length === 0 && remote.history.length === 0);
-      const localHasBook =
-        local.positions.length > 0 || local.history.length > 0;
-      if (!remoteEmpty || !localHasBook) return;
-      await fetchApiJson<{ paper?: PaperState }>("/api/paper", {
+      const localSize = paperBookSize(local);
+      if (localSize === 0) {
+        uploadedLocalPaper.current = true;
+        return;
+      }
+      const remoteSize = remote ? paperBookSize(remote) : 0;
+      // Catch up after wipe: local richer, or remote empty.
+      if (remoteSize >= localSize && remote && remote.updatedAt >= local.updatedAt) {
+        uploadedLocalPaper.current = true;
+        return;
+      }
+      const result = await fetchApiJson<{ paper?: PaperState }>("/api/paper", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ paper: local }),
       });
+      if (result.ok) uploadedLocalPaper.current = true;
     };
 
     const sync = async () => {
-      const local = loadNotices();
-      await uploadLocal(local);
+      const localNotices = loadNotices();
+      const localFixed = loadFixedPnlLocal();
+      await uploadLocal(localNotices);
       if (cancelled) return;
 
       const result = await fetchApiJson<{
@@ -225,6 +285,7 @@ export function TradingDesk({ initial }: Props) {
         floatingPnl?: FloatingPnlState | null;
         serverMark?: number | null;
         serverMarkAt?: number | null;
+        watcherAt?: number | null;
       }>("/api/signals/recent", { cache: "no-store" });
       if (cancelled) return;
       if (!result.ok) {
@@ -234,6 +295,12 @@ export function TradingDesk({ initial }: Props) {
         return;
       }
       setNoticeSync("ok");
+      if (
+        typeof result.data.watcherAt === "number" &&
+        Number.isFinite(result.data.watcherAt)
+      ) {
+        setWatcherAt(result.data.watcherAt);
+      }
       setNotices((prev) => {
         const { items, added } = mergeRemoteNotices(
           prev,
@@ -241,9 +308,15 @@ export function TradingDesk({ initial }: Props) {
         );
         return added > 0 ? items : prev;
       });
-      if (Array.isArray(result.data.fixedPnl)) {
-        setRemoteFixed(result.data.fixedPnl);
-      }
+      const remoteFixedRows = Array.isArray(result.data.fixedPnl)
+        ? (result.data.fixedPnl as FixedPnlLocalRow[])
+        : [];
+      // Never replace a richer device cache with an empty server list (wipe).
+      const mergedFixed = mergeFixedPnlRows(localFixed, remoteFixedRows);
+      saveFixedPnlLocal(mergedFixed);
+      setRemoteFixed(mergedFixed as FixedPnlRemoteRow[]);
+      await uploadLocalFixedOnce(remoteFixedRows, localFixed);
+      if (cancelled) return;
       if (result.data.floatingPnl && isUsableMark(result.data.floatingPnl.mark)) {
         setRemoteFloating(result.data.floatingPnl);
       } else if (
@@ -828,7 +901,7 @@ export function TradingDesk({ initial }: Props) {
         remoteFloating={remoteFloating}
       />
 
-      <PushEnable />
+      <PushEnable watcherAt={watcherAt} />
 
       <CollapsibleSection
         id="desk-meta"
