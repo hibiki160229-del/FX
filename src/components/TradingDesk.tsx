@@ -504,7 +504,14 @@ export function TradingDesk({ initial }: Props) {
     };
 
     const startSse = () => {
+      if (cancelled || polling) return;
       try {
+        // Close any prior stream so the browser does not auto-reconnect in
+        // parallel (reconnect storms trip SSE connection limits → 429).
+        if (es) {
+          es.close();
+          es = null;
+        }
         es = new EventSource("/api/pricing/stream");
         es.addEventListener("quote", (ev) => {
           sseErrors = 0;
@@ -528,7 +535,18 @@ export function TradingDesk({ initial }: Props) {
         });
         es.onerror = () => {
           sseErrors += 1;
-          if (sseErrors >= 3) startPoll();
+          if (es) {
+            es.close();
+            es = null;
+          }
+          if (sseErrors >= 3) {
+            startPoll();
+            return;
+          }
+          const backoffMs = Math.min(8_000, 1_000 * 2 ** (sseErrors - 1));
+          window.setTimeout(() => {
+            if (!cancelled && !polling) startSse();
+          }, backoffMs);
         };
       } catch {
         startPoll();

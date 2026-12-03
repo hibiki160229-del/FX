@@ -12,8 +12,12 @@ import { beginSseConnection, endSseConnection } from "@/lib/server/sse-limit";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-const MAX_SSE_CONNECTIONS_PER_IP = 3;
-const MAX_SSE_DURATION_MS = 2 * 60_000;
+/** Phone + PC + brief reconnect overlap; still blocks connection storms. */
+const MAX_SSE_CONNECTIONS_PER_IP = 8;
+/** Longer than the old 2m cut — short caps forced EventSource reconnect storms. */
+const MAX_SSE_DURATION_MS = 15 * 60_000;
+/** Prefer in-process quote when younger than this (skip duplicate Yahoo hits). */
+const SSE_QUOTE_CACHE_MS = 3_000;
 
 function sseEncode(event: string, data: unknown): Uint8Array {
   const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -120,7 +124,10 @@ export async function GET(request: Request) {
       // Yahoo-primary poll keep-alive (OANDA remains optional via stream above)
       while (!abort.signal.aborted) {
         try {
-          const quote = await resolveLiveQuote();
+          const cached = getCachedLiveQuote();
+          const fresh =
+            !!cached && Date.now() - cached.time <= SSE_QUOTE_CACHE_MS;
+          const quote = fresh ? cached : await resolveLiveQuote();
           if (quote) emitQuote(quote);
           else {
             send("error", {

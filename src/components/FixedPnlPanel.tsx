@@ -83,6 +83,9 @@ export function FixedPnlPanel({ mark, notices, paper, remoteFixed = [] }: Props)
   const markOk = isUsableMark(mark);
   const positions = useMemo(() => paper?.positions ?? [], [paper]);
   const lastPublish = useRef("");
+  const lastPublishAt = useRef(0);
+  const pendingPayload = useRef<object[] | null>(null);
+  const pendingTimer = useRef<number | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyPanelId = useId();
 
@@ -140,6 +143,7 @@ export function FixedPnlPanel({ mark, notices, paper, remoteFixed = [] }: Props)
   }, [notices, positions, mark, markOk]);
 
   // Publish live freezes so the other device (phone) can show 額.
+  // Throttle to ≤1 POST / 5s — mark ticks would otherwise POST every poll.
   useEffect(() => {
     if (liveItems.length === 0) return;
     const payload = liveItems.map((i) => ({
@@ -154,13 +158,42 @@ export function FixedPnlPanel({ mark, notices, paper, remoteFixed = [] }: Props)
     }));
     const sig = JSON.stringify(payload);
     if (sig === lastPublish.current) return;
-    lastPublish.current = sig;
-    void fetchApiJson("/api/pnl/fixed", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ items: payload }),
-    });
+
+    const flush = () => {
+      const items = pendingPayload.current;
+      pendingPayload.current = null;
+      pendingTimer.current = null;
+      if (!items) return;
+      const nextSig = JSON.stringify(items);
+      if (nextSig === lastPublish.current) return;
+      lastPublish.current = nextSig;
+      lastPublishAt.current = Date.now();
+      void fetchApiJson("/api/pnl/fixed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items }),
+      });
+    };
+
+    pendingPayload.current = payload;
+    const elapsed = Date.now() - lastPublishAt.current;
+    if (elapsed >= 5_000) {
+      if (pendingTimer.current) {
+        window.clearTimeout(pendingTimer.current);
+        pendingTimer.current = null;
+      }
+      flush();
+      return;
+    }
+    if (pendingTimer.current) return;
+    pendingTimer.current = window.setTimeout(flush, 5_000 - elapsed);
   }, [liveItems]);
+
+  useEffect(() => {
+    return () => {
+      if (pendingTimer.current) window.clearTimeout(pendingTimer.current);
+    };
+  }, []);
 
   const fixedOverview = useMemo(() => {
     const map = new Map<string, FixedItem>();

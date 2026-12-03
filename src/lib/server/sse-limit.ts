@@ -14,7 +14,34 @@ function store(): Map<string, ConnState> {
   return g.__enmyakuSseConnByIp;
 }
 
-function clientIp(req: Request): string {
+/**
+ * Bucket SSE connections by Cursor viewer when present (phone+PC share one
+ * budget), else by IP. Matches clientKeyFromRequest so private-app use is
+ * predictable behind the apps gate.
+ */
+function clientKey(req: Request): string {
+  const raw =
+    req.headers.get("x-cursor-identity-v2") ??
+    req.headers.get("x-cursor-identity");
+  if (raw) {
+    try {
+      const token = raw.startsWith("Bearer ") ? raw.slice(7).trim() : raw.trim();
+      const payload = token.split(".")[1];
+      if (payload) {
+        const b64 = payload.replace(/-/g, "+").replace(/_/g, "/");
+        const pad =
+          b64.length % 4 === 0 ? b64 : b64 + "=".repeat(4 - (b64.length % 4));
+        const json = JSON.parse(
+          Buffer.from(pad, "base64").toString("utf8"),
+        ) as { sub?: unknown };
+        if (typeof json.sub === "string" && json.sub.length > 0) {
+          return `viewer:${json.sub}`;
+        }
+      }
+    } catch {
+      // fall through to IP
+    }
+  }
   const xf = req.headers.get("x-forwarded-for");
   if (xf) {
     const first = xf.split(",")[0]?.trim();
@@ -29,7 +56,7 @@ export function beginSseConnection(req: Request, maxPerIp: number): {
   ok: boolean;
   ip: string;
 } {
-  const ip = clientIp(req);
+  const ip = clientKey(req);
   const now = Date.now();
   const s = store();
 

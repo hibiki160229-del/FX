@@ -42,11 +42,15 @@ export const DESK_FRESH_MS = DESK_POLL_MS * 2;
 /** Live quote age → still show as ライブ (Yahoo poll / optional OANDA). */
 export const LIVE_FRESH_MS = 8_000;
 
-/** Client fallback poll to /api/pricing when SSE is unavailable. */
-export const LIVE_POLL_MS = 2_000;
+/**
+ * Client fallback poll to /api/pricing when SSE is unavailable.
+ * 5s keeps marks within LIVE_FRESH_MS without burning the pricing budget
+ * (2s × phone+PC was enough to trip the old 60/min ceiling).
+ */
+export const LIVE_POLL_MS = 5_000;
 
 /** Hidden-tab pricing poll. */
-export const LIVE_HIDDEN_POLL_MS = 8_000;
+export const LIVE_HIDDEN_POLL_MS = 15_000;
 
 /** @deprecated Use LIVE_FRESH_MS */
 export const OANDA_FRESH_MS = LIVE_FRESH_MS;
@@ -55,8 +59,11 @@ export const OANDA_POLL_MS = LIVE_POLL_MS;
 /** @deprecated Use LIVE_HIDDEN_POLL_MS */
 export const OANDA_HIDDEN_POLL_MS = LIVE_HIDDEN_POLL_MS;
 
-/** Server SSE Yahoo poll interval when OANDA stream is unused. */
-export const YAHOO_SSE_POLL_MS = 2_000;
+/**
+ * Server SSE Yahoo poll interval when OANDA stream is unused.
+ * Align with client fallback; shared in-process quote cache absorbs duplicates.
+ */
+export const YAHOO_SSE_POLL_MS = 4_000;
 
 /** Hero backdrop can stay coarser — atmosphere, not trading. */
 export const HERO_OHLCV_RANGE = "1mo";
