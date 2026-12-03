@@ -27,6 +27,8 @@ export default async function Home() {
             <span className="hero__brand-en">ENMYAKU</span>
           </p>
           <h1 className="hero__headline">
+            このゲームには必勝法がある
+            <br />
             ドル円の流れを、静かに読む。
           </h1>
           <div className="hero__cta">
