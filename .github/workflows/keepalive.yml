@@ -1,10 +1,13 @@
 # Wake enmyaku so the signal watcher keeps お知らせ / 固定仮損益 updating
 # with the desk closed.
 #
-# Private apps: GitHub Secret must be an **Open apps** API key (x-cursor-app-token).
-# A normal Dashboard API key returns 401 sign_in_required — keepalive then never
-# runs, and history/PnL freeze while idle.
-# Easiest alternative: Apps → enmyaku → Access → Public (no key needed).
+# Private apps (docs: https://cursor.com/docs/cloud-agent/apps):
+#   curl -H "x-cursor-app-token: $CURSOR_API_KEY" https://enmyaku.apps.grok.bot/...
+# Only that header opens the apps gate. Do NOT send Authorization: Bearer —
+# that is for api.cursor.com Admin/Cloud Agents APIs, not *.apps.grok.bot.
+#
+# Team admins must allow "API keys opening apps" in the Apps dashboard.
+# Easiest alternative: Who can access → Public (no key needed).
 name: keepalive
 
 on:
@@ -25,24 +28,41 @@ jobs:
           APP_URL: https://enmyaku.apps.grok.bot
         run: |
           set -euo pipefail
-          TOKEN="${ENMYAKU_KEEPALIVE_TOKEN:-${CURSOR_API_KEY:-}}"
-          hdrs=(-H "Content-Type: application/json" -H "Accept: application/json")
+          # Prefer dedicated keepalive secret; fall back to CURSOR_API_KEY.
+          RAW="${ENMYAKU_KEEPALIVE_TOKEN:-${CURSOR_API_KEY:-}}"
+          # Secrets often pick up trailing newlines from paste — strip them.
+          TOKEN="$(printf '%s' "${RAW}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+
           if [ -n "${TOKEN}" ]; then
-            hdrs+=(-H "x-cursor-app-token: ${TOKEN}")
-            hdrs+=(-H "Authorization: Bearer ${TOKEN}")
-            echo "Using app token header(s)"
+            echo "Using x-cursor-app-token only (docs for private apps)"
+            echo "token_len=${#TOKEN} prefix=$(printf '%s' "${TOKEN}" | cut -c1-5)…"
+            if printf '%s' "${TOKEN}" | grep -q '[[:space:]]'; then
+              echo "::warning::Token still contains whitespace after trim — recreate the GitHub secret."
+            fi
           else
             echo "No CURSOR_API_KEY / ENMYAKU_KEEPALIVE_TOKEN — expecting Public app access"
           fi
-          code=$(curl -sS -o /tmp/tick.json -w "%{http_code}" -X POST \
-            "${APP_URL}/api/signals/tick" \
-            "${hdrs[@]}" \
-            --max-time 90)
+
+          curl_args=(
+            -sS
+            -o /tmp/tick.json
+            -w "%{http_code}"
+            -X POST
+            -H "Content-Type: application/json"
+            -H "Accept: application/json"
+            --max-time 90
+          )
+          if [ -n "${TOKEN}" ]; then
+            # Docs-only header for *.apps.grok.bot — no Authorization Bearer.
+            curl_args+=(-H "x-cursor-app-token: ${TOKEN}")
+          fi
+
+          code=$(curl "${curl_args[@]}" "${APP_URL}/api/signals/tick")
           echo "HTTP ${code}"
           head -c 800 /tmp/tick.json || true
           echo
           if [ "${code}" = "401" ] || [ "${code}" = "403" ]; then
-            echo "::error::Private gate blocked keepalive (HTTP ${code}). Use an Open-apps API key as GitHub Secret CURSOR_API_KEY (Dashboard keys fail), or set Apps > enmyaku Access to Public."
+            echo "::error::Private gate blocked keepalive (HTTP ${code}). Docs require header x-cursor-app-token only. Check: (1) personal Cursor API key owned by the app owner in GitHub Secret CURSOR_API_KEY, (2) Apps dashboard → team admin → Allow API keys opening apps is ON, (3) or set Who can access → Public."
             exit 1
           fi
           if grep -qiE '<!doctype|sign_in_required|<html' /tmp/tick.json; then
@@ -65,21 +85,28 @@ jobs:
           APP_URL: https://enmyaku.apps.grok.bot
         run: |
           set -euo pipefail
-          TOKEN="${ENMYAKU_KEEPALIVE_TOKEN:-${CURSOR_API_KEY:-}}"
-          hdrs=(-H "Content-Type: application/json" -H "Accept: application/json")
+          RAW="${ENMYAKU_KEEPALIVE_TOKEN:-${CURSOR_API_KEY:-}}"
+          TOKEN="$(printf '%s' "${RAW}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+
+          curl_args=(
+            -sS
+            -o /tmp/analysis.json
+            -w "%{http_code}"
+            -X POST
+            -H "Content-Type: application/json"
+            -H "Accept: application/json"
+            --max-time 120
+          )
           if [ -n "${TOKEN}" ]; then
-            hdrs+=(-H "x-cursor-app-token: ${TOKEN}")
-            hdrs+=(-H "Authorization: Bearer ${TOKEN}")
+            curl_args+=(-H "x-cursor-app-token: ${TOKEN}")
           fi
-          code=$(curl -sS -o /tmp/analysis.json -w "%{http_code}" -X POST \
-            "${APP_URL}/api/analysis/tick" \
-            "${hdrs[@]}" \
-            --max-time 120)
+
+          code=$(curl "${curl_args[@]}" "${APP_URL}/api/analysis/tick")
           echo "HTTP ${code}"
           head -c 800 /tmp/analysis.json || true
           echo
           if [ "${code}" = "401" ] || [ "${code}" = "403" ]; then
-            echo "::error::Private gate blocked analysis keepalive (HTTP ${code})."
+            echo "::error::Private gate blocked analysis keepalive (HTTP ${code}). Use x-cursor-app-token only; enable Allow API keys opening apps, or set Public."
             exit 1
           fi
           if grep -qiE '<!doctype|sign_in_required|<html' /tmp/analysis.json; then
