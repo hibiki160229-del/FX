@@ -193,7 +193,7 @@ export function PushEnable({ watcherAt = null }: Props) {
         </span>
       </div>
       <p className="push__lead">
-        サーバーが約1分ごとにシグナルを監視し、仮想エントリー・利確／損切・シグナル仮損益も更新します。デスクを閉じていても、買い／売りをプッシュします。
+        サーバーがシグナルを監視し、仮想エントリー・利確／損切・シグナル仮損益も更新します。デスクを閉じていても、買い／売りと利確／損切をプッシュします。
         {watcherAt != null && watcherAt > 0 ? (
           <>
             {" "}

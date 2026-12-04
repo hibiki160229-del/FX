@@ -1,4 +1,8 @@
-import { tickSignalWatch } from "@/lib/push";
+import {
+  startSignalWatcher,
+  tickFloatingPnl,
+  tickSignalWatch,
+} from "@/lib/push";
 import {
   clientKeyFromRequest,
   takeRateLimit,
@@ -9,8 +13,13 @@ import { NextResponse } from "next/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
-/** Keepalive / manual tick for server-side signal watch + push. */
+/**
+ * Keepalive / manual tick for server-side signal watch + push.
+ * Body (optional): { mtmOnly?: boolean } — skip the full multi-TF scan and
+ * only refresh floating/fixed PnL + TP/SL (densified closed-PC keepalive).
+ */
 export async function POST(req: Request) {
   const auth = requireAdminToken(req);
   if (!auth.ok) {
@@ -33,8 +42,19 @@ export async function POST(req: Request) {
     );
   }
 
+  // Mirror analysis/tick: ensure in-process watchers restart after idle wake.
+  startSignalWatcher();
+
+  let body: { mtmOnly?: boolean } = {};
   try {
-    const result = await tickSignalWatch();
+    body = (await req.json()) as typeof body;
+  } catch {
+    // empty ok
+  }
+
+  try {
+    const result =
+      body.mtmOnly === true ? await tickFloatingPnl() : await tickSignalWatch();
     return NextResponse.json({ ok: true, ...result });
   } catch (e) {
     return NextResponse.json(
