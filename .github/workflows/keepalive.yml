@@ -1,5 +1,5 @@
-# Wake enmyaku so the signal watcher keeps お知らせ / 固定仮損益 updating
-# with the desk closed.
+# Wake enmyaku so the signal watcher keeps お知らせ / 固定仮損益 /
+# シグナル仮損益 updating with the desk closed.
 #
 # Private apps (docs: https://cursor.com/docs/cloud-agent/apps):
 #   curl -H "x-cursor-app-token: $CURSOR_API_KEY" https://enmyaku.apps.grok.bot/...
@@ -8,6 +8,10 @@
 #
 # Team admins must allow "API keys opening apps" in the Apps dashboard.
 # Easiest alternative: Who can access → Public (no key needed).
+#
+# GitHub schedule floor is ~5 minutes. In-process 15s/60s timers only run while
+# the host stays warm after wake — so after the full scan we densify with
+# mtmOnly ticks (~30s) for several minutes inside this job.
 name: keepalive
 
 on:
@@ -19,9 +23,9 @@ on:
 jobs:
   tick:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
-      - name: POST /api/signals/tick
+      - name: POST /api/signals/tick (full scan)
         env:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
           ENMYAKU_KEEPALIVE_TOKEN: ${{ secrets.ENMYAKU_KEEPALIVE_TOKEN }}
@@ -57,7 +61,7 @@ jobs:
             curl_args+=(-H "x-cursor-app-token: ${TOKEN}")
           fi
 
-          code=$(curl "${curl_args[@]}" "${APP_URL}/api/signals/tick")
+          code=$(curl "${curl_args[@]}" -d '{}' "${APP_URL}/api/signals/tick")
           echo "HTTP ${code}"
           head -c 800 /tmp/tick.json || true
           echo
@@ -101,7 +105,7 @@ jobs:
             curl_args+=(-H "x-cursor-app-token: ${TOKEN}")
           fi
 
-          code=$(curl "${curl_args[@]}" "${APP_URL}/api/analysis/tick")
+          code=$(curl "${curl_args[@]}" -d '{}' "${APP_URL}/api/analysis/tick")
           echo "HTTP ${code}"
           head -c 800 /tmp/analysis.json || true
           echo
@@ -117,3 +121,55 @@ jobs:
             200|204) exit 0 ;;
             *) exit 1 ;;
           esac
+
+      - name: Densify floating / fixed PnL (mtmOnly)
+        env:
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          ENMYAKU_KEEPALIVE_TOKEN: ${{ secrets.ENMYAKU_KEEPALIVE_TOKEN }}
+          APP_URL: https://enmyaku.apps.grok.bot
+        run: |
+          set -euo pipefail
+          RAW="${ENMYAKU_KEEPALIVE_TOKEN:-${CURSOR_API_KEY:-}}"
+          TOKEN="$(printf '%s' "${RAW}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+
+          curl_args=(
+            -sS
+            -o /tmp/mtm.json
+            -w "%{http_code}"
+            -X POST
+            -H "Content-Type: application/json"
+            -H "Accept: application/json"
+            --max-time 60
+          )
+          if [ -n "${TOKEN}" ]; then
+            curl_args+=(-H "x-cursor-app-token: ${TOKEN}")
+          fi
+
+          # ~7 × 30s ≈ 3.5 min — bridges GitHub's 5-min schedule floor so
+          # シグナル仮損益 / TP・SL keep moving with the PC closed.
+          ok=0
+          for i in 1 2 3 4 5 6 7; do
+            sleep 30
+            code=$(curl "${curl_args[@]}" -d '{"mtmOnly":true}' "${APP_URL}/api/signals/tick" || echo "000")
+            echo "mtm #$i HTTP ${code}"
+            head -c 400 /tmp/mtm.json || true
+            echo
+            if [ "${code}" = "401" ] || [ "${code}" = "403" ]; then
+              echo "::error::Private gate blocked mtm densify (HTTP ${code})."
+              exit 1
+            fi
+            if grep -qiE '<!doctype|sign_in_required|<html' /tmp/mtm.json 2>/dev/null; then
+              echo "::error::Got HTML/sign-in on mtm densify — process not updating PnL."
+              exit 1
+            fi
+            if [ "${code}" = "200" ] || [ "${code}" = "204" ]; then
+              if grep -q '"ok"[[:space:]]*:[[:space:]]*true' /tmp/mtm.json; then
+                ok=$((ok + 1))
+              fi
+            fi
+          done
+          echo "mtm densify ok_count=${ok}/7"
+          if [ "${ok}" -lt 1 ]; then
+            echo "::error::No successful mtmOnly tick — floating/fixed PnL may stall while idle."
+            exit 1
+          fi

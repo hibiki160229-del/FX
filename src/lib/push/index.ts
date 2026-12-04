@@ -39,7 +39,9 @@ export {
   FLOATING_PNL_WATCH_MS,
   SIGNAL_WATCH_MS,
   startSignalWatcher,
+  tickFloatingPnl,
   tickSignalWatch,
+  type SignalTickResult,
 } from "./signal-watcher";
 export {
   loadWatchStatus,

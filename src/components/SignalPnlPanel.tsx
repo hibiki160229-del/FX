@@ -181,7 +181,7 @@ export function SignalPnlPanel({
       <p className="pnl__card-lead">
         利確・損切前のシグナル評価のみ（仮想・参考 {REF_LOTS} lot＝約{" "}
         {yen(REF_LOTS * LOT_JPY_NOTIONAL)}{" "}
-        想定）。圏内で固定されたものは下の「固定仮損益」へ移します。デスクを閉じてもサーバーが約15秒ごとに更新します。
+        想定）。圏内で固定されたものは下の「固定仮損益」へ移します。デスクを閉じてもサーバーが更新します（プロセス稼働中は約15秒、休止時は keepalive が約30秒間隔で起こします）。
       </p>
 
       {liveRows.length === 0 ? (

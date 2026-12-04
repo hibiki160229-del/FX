@@ -122,12 +122,12 @@ export async function prependServerNotice(
     at: alert.at,
     receivedAt: Date.now(),
   };
+  // do nothing on conflict — cold-wake keepalive must not rewrite receivedAt
+  // or refresh timestamps for an already-announced entry.
   await sql(
     `insert into server_notices (id, payload, received_at_ms)
      values ($1, $2::jsonb, $3)
-     on conflict (id) do update set
-       payload = excluded.payload,
-       received_at_ms = excluded.received_at_ms`,
+     on conflict (id) do nothing`,
     [item.id, JSON.stringify(item), item.receivedAt],
   );
   // Cap table size

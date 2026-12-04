@@ -71,9 +71,9 @@ Cursor クライアントまたは [Secrets 設定](https://cursor.com/dashboard
 | `POST /api/push/subscribe` | 購読登録 |
 | `POST /api/push/unsubscribe` | 購読解除 |
 | `GET /api/signals/recent` | サーバー監視のお知らせ + 固定/浮動仮損益 + ペーパー口座 |
-| `POST /api/signals/tick` | シグナル監視 keepalive |
+| `POST /api/signals/tick` | シグナル監視 keepalive（`mtmOnly` で浮動/固定 PnL のみ） |
 | `GET`/`PUT /api/paper` | 耐久ペーパー口座（タブ閉でも保持） |
-| `instrumentation.ts` → `startSignalWatcher()` | 約1分周期のシグナル監視＋お知らせ＋仮想発注＋TP/SL／約15秒周期の浮動仮損益 MTM |
+| `instrumentation.ts` → `startSignalWatcher()` | 約1分周期のシグナル監視＋お知らせ＋仮想発注＋TP/SL／約15秒周期の浮動仮損益 MTM（稼働中） |
 
 ### Web Push（任意・推奨）
 
@@ -104,6 +104,7 @@ Cursor アプリはアイドルで休止しうるため、GitHub Actions（`.git
 
 - `POST /api/signals/tick` — シグナル監視＋仮想発注＋固定/浮動仮損益＋プッシュ
 - `POST /api/analysis/tick` — 常時分析の keepalive
+- `POST /api/signals/tick` `{ "mtmOnly": true }` × 約7回（約30秒間隔） — 休止ブリッジ中のシグナル仮損益／TP・SL
 
 **重要:** keepalive が 401 `sign_in_required` のまま失敗していると、PCを閉じたあとのお知らせ／固定仮損益は止まります（履歴もサーバー側で増えません）。
 
