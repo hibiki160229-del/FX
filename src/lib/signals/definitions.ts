@@ -125,10 +125,10 @@ export type SignalRuleSet = {
 };
 
 /**
- * Live H1 desk defaults after high-WR + positive-return prune (pass13).
+ * Live H1 desk defaults after high-WR + positive-return prune (pass13/58).
  * Keep only: WR≥50% AND totalReturn>0 (trades≥4, MDD≤25%). Prefer n≥20.
  * BT window H1=1y (Twelve Data or Yahoo). Desk keeps: BB×2.5, FB12, RSI14 30/70 (web/IG).
- * DROPPED: RSI2 (loss on 1y), swing100, consol8, ma_cross/inside/squeeze.
+ * DROPPED: RSI2, swing100, consol8, ma_cross/inside/squeeze, double_bottom/top (Pass58 n<4).
  */
 export const DEFAULT_RULE_SET: SignalRuleSet = {
   version: 1,
@@ -204,7 +204,8 @@ export const DEFAULT_RULE_SET: SignalRuleSet = {
     {
       id: "double_bottom_break",
       labelJa: "ダブルボトム上抜け",
-      enabled: true,
+      // Pass58 H1 Yahoo 1y: n=1 < floor → OFF (keep encoded for search)
+      enabled: false,
       params: {
         lookback: 48,
         minSeparation: 6,
@@ -217,7 +218,8 @@ export const DEFAULT_RULE_SET: SignalRuleSet = {
     {
       id: "double_top_break",
       labelJa: "ダブルトップ下抜け",
-      enabled: true,
+      // Pass58 H1 Yahoo 1y: n=1 + loss → OFF
+      enabled: false,
       params: {
         lookback: 48,
         minSeparation: 6,
@@ -256,32 +258,36 @@ function overlayRuleSet(
 
 /**
  * Per-interval packs — floors unchanged (WR≥50%, ret>0, n≥4, MDD≤25%; prefer n≥20).
- * H1 desk stays DEFAULT_RULE_SET. Short TFs run the same desk core where floors
- * pass, plus TF-scoped HOLD extras (consol / alt FB / squeeze) — not desk replace.
- * BT: Yahoo 5m/15m/30m=60d, 1h=1y (2026-11-30 multi-tf-hold-promote).
+ * H1 desk stays DEFAULT_RULE_SET. Short TFs run desk core where floors pass,
+ * plus TF-scoped HOLD extras (consol / alt FB / squeeze) — not H1 desk replace.
+ * BT: Yahoo Pass58 2026-12-06 (Twelve Data agent key 401 → Yahoo fallback).
  */
 export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
   "1h": DEFAULT_RULE_SET,
   "60m": DEFAULT_RULE_SET,
-  // 1m: Twelve Data ~1y when keyed; Yahoo ~7d. BB×1 + FB50 + RSI14; consol6 DROP.
+  // 1m: BB×1 + RSI14; FB50 ret-floor DROP → OFF; HOLD squeeze LB20 + consol 10/1.5
   "1m": overlayRuleSet(DEFAULT_RULE_SET, {
     bb_touch: { enabled: true, params: { period: 20, mult: 1 } },
-    false_break: { enabled: true, params: { lookback: 50 } },
+    false_break: { enabled: false, params: { lookback: 50 } },
     consol_break: {
-      enabled: false,
-      params: { window: 6, maxRangeAtr: 1.2, atrPeriod: 14 },
+      enabled: true,
+      params: { window: 10, maxRangeAtr: 1.5, atrPeriod: 14 },
+    },
+    bb_squeeze_break: {
+      enabled: true,
+      params: { period: 20, mult: 2, lookback: 20 },
     },
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 5m: desk core RSI14 + BB×2.5 + FB12 (all floors OK) + consol 6/1.2 extra
+  // 5m: RSI9 30/70 + BB×1.5 + FB50 + consol 6/1.2 (Pass58 preferN beats prior pack)
   "5m": overlayRuleSet(DEFAULT_RULE_SET, {
     rsi_reversal: {
       enabled: true,
-      params: { period: 14, oversold: 30, overbought: 70 },
+      params: { period: 9, oversold: 30, overbought: 70 },
     },
-    bb_touch: { enabled: true, params: { period: 20, mult: 2.5 } },
-    false_break: { enabled: true, params: { lookback: 12 } },
+    bb_touch: { enabled: true, params: { period: 20, mult: 1.5 } },
+    false_break: { enabled: true, params: { lookback: 50 } },
     consol_break: {
       enabled: true,
       params: { window: 6, maxRangeAtr: 1.2, atrPeriod: 14 },
@@ -290,13 +296,13 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 15m: desk RSI14 + BB×2.5 + FB12 + HOLD consol 10/1.5
+  // 15m: RSI10 30/70 + BB×1 + FB12 (freq) + HOLD consol 10/1.5
   "15m": overlayRuleSet(DEFAULT_RULE_SET, {
     rsi_reversal: {
       enabled: true,
-      params: { period: 14, oversold: 30, overbought: 70 },
+      params: { period: 10, oversold: 30, overbought: 70 },
     },
-    bb_touch: { enabled: true, params: { period: 20, mult: 2.5 } },
+    bb_touch: { enabled: true, params: { period: 20, mult: 1 } },
     false_break: { enabled: true, params: { lookback: 12 } },
     consol_break: {
       enabled: true,
@@ -309,17 +315,20 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 30m: desk BB×2.5 (best); desk RSI/FB12 fail floors → HOLD FB20 + consol 8/1.5 + squeeze LB20
+  // 30m: BB×2.5 + FB24 + RSI9 30/70; consol/squeeze HOLD dropped (WR floor)
   "30m": overlayRuleSet(DEFAULT_RULE_SET, {
-    rsi_reversal: { enabled: false },
-    bb_touch: { enabled: true, params: { period: 20, mult: 2.5 } },
-    false_break: { enabled: true, params: { lookback: 20 } },
-    consol_break: {
+    rsi_reversal: {
       enabled: true,
+      params: { period: 9, oversold: 30, overbought: 70 },
+    },
+    bb_touch: { enabled: true, params: { period: 20, mult: 2.5 } },
+    false_break: { enabled: true, params: { lookback: 24 } },
+    consol_break: {
+      enabled: false,
       params: { window: 8, maxRangeAtr: 1.5, atrPeriod: 14 },
     },
     bb_squeeze_break: {
-      enabled: true,
+      enabled: false,
       params: { period: 20, mult: 2, lookback: 20 },
     },
     swing_break: { enabled: false },
