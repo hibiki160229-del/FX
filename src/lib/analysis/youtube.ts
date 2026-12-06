@@ -1197,6 +1197,46 @@ export function youtubeCandidates(): RuleCandidate[] {
     ),
   );
 
+  // —— Pass69 FB/RSI/BB grids + P68 leftovers (2026-12-06) ——
+  out.push(
+    yt(
+      "false_break",
+      { lookback: 55 },
+      "web:FB-grid",
+      "FB LB55 → PROMOTE 15m Pass69 score-beats LB52 wr80.6% ret+0.60% n=72",
+    ),
+    yt(
+      "false_break",
+      { lookback: 40 },
+      "web:FB-grid",
+      "FB LB40 → PROMOTE 4h Pass69 score/ret-beats LB32 wr73.9% ret+1.39% n=23",
+    ),
+    yt(
+      "bb_touch",
+      { period: 10, mult: 1.5 },
+      "web:BB-grid",
+      "BB10×1.5 → PROMOTE 1m+15m Pass69 ret-beats BB20×1",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 10, oversold: 35, overbought: 65 },
+      "web:RSI-grid",
+      "RSI10 35/65 → PROMOTE 30m Pass69 score-beats RSI14 40/60",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 5, oversold: 30, overbought: 70 },
+      "web:RSI-grid",
+      "RSI5 30/70 → PROMOTE 1h Pass69 ret-beats RSI14 35/65",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 12, oversold: 30, overbought: 70 },
+      "web:RSI-grid",
+      "RSI12 30/70 — Pass69 1m score-hint but ret WEAK; rejected",
+    ),
+  );
+
   return dedupe(out);
 }
 

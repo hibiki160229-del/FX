@@ -260,32 +260,32 @@ function overlayRuleSet(
  * Per-interval packs — floors unchanged (WR≥50%, ret>0, n≥4, MDD≤25%; prefer n≥20).
  * H1 desk stays DEFAULT_RULE_SET. Short TFs run desk core where floors pass,
  * plus TF-scoped HOLD extras (consol / alt FB / squeeze) — not H1 desk replace.
- * BT: Yahoo Pass68 2026-12-06 (MA bounce + consol ATR + Pass67 leftovers).
+ * BT: Yahoo Pass69 2026-12-06 (FB/RSI/BB grids + Pass68 leftovers).
  */
 export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
   "1h": overlayRuleSet(DEFAULT_RULE_SET, {
     // Pass64: Formiq BB30×2.5 ret-beats gaitame BB21×2.5
     bb_touch: { enabled: true, params: { period: 30, mult: 2.5 } },
-    // Pass62: IG RSI14 35/65 mid score-beats desk RSI14 30/70
+    // Pass69: RSI5 30/70 ret-beats RSI14 35/65
     rsi_reversal: {
       enabled: true,
-      params: { period: 14, oversold: 35, overbought: 65 },
+      params: { period: 5, oversold: 30, overbought: 70 },
     },
   }),
   "60m": overlayRuleSet(DEFAULT_RULE_SET, {
     bb_touch: { enabled: true, params: { period: 30, mult: 2.5 } },
     rsi_reversal: {
       enabled: true,
-      params: { period: 14, oversold: 35, overbought: 65 },
+      params: { period: 5, oversold: 30, overbought: 70 },
     },
   }),
-  // 1m: RSI7 + BB×1 + consol 9/1.5 + FB13 (Pass63); IG RSI14 mid rejected (ret WEAK)
+  // 1m: RSI7 + BB10×1.5 (Pass69 ret-beat) + consol 9/1.5 + FB13
   "1m": overlayRuleSet(DEFAULT_RULE_SET, {
     rsi_reversal: {
       enabled: true,
       params: { period: 7, oversold: 30, overbought: 70 },
     },
-    bb_touch: { enabled: true, params: { period: 20, mult: 1 } },
+    bb_touch: { enabled: true, params: { period: 10, mult: 1.5 } },
     false_break: { enabled: true, params: { lookback: 13 } },
     consol_break: {
       enabled: true,
@@ -314,14 +314,14 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 15m: RSI10 30/70 + BB×1 + FB52 (Pass66 Ichimoku; score/ret beat FB40)
+  // 15m: RSI10 + BB10×1.5 (Pass69 ret) + FB55 (Pass69 score)
   "15m": overlayRuleSet(DEFAULT_RULE_SET, {
     rsi_reversal: {
       enabled: true,
       params: { period: 10, oversold: 30, overbought: 70 },
     },
-    bb_touch: { enabled: true, params: { period: 20, mult: 1 } },
-    false_break: { enabled: true, params: { lookback: 52 } },
+    bb_touch: { enabled: true, params: { period: 10, mult: 1.5 } },
+    false_break: { enabled: true, params: { lookback: 55 } },
     consol_break: {
       enabled: false,
       params: { window: 10, maxRangeAtr: 1.5, atrPeriod: 14 },
@@ -333,11 +333,11 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 30m: BB×2.5 + FB24 + RSI14 40/60 (beats weak RSI9)
+  // 30m: BB×2.5 + FB24 + RSI10 35/65 (Pass69 score-beats RSI14 40/60)
   "30m": overlayRuleSet(DEFAULT_RULE_SET, {
     rsi_reversal: {
       enabled: true,
-      params: { period: 14, oversold: 40, overbought: 60 },
+      params: { period: 10, oversold: 35, overbought: 65 },
     },
     bb_touch: { enabled: true, params: { period: 20, mult: 2.5 } },
     false_break: { enabled: true, params: { lookback: 24 } },
@@ -355,10 +355,10 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 4h: Formiq BB10×2 + RSI14 40/60 (Pass64) + FB LB32 (Pass65 ret-beats LB20)
+  // 4h: Formiq BB10×2 + RSI14 40/60 + FB LB40 (Pass69 score/ret-beats LB32)
   "4h": overlayRuleSet(DEFAULT_RULE_SET, {
     bb_touch: { enabled: true, params: { period: 10, mult: 2 } },
-    false_break: { enabled: true, params: { lookback: 32 } },
+    false_break: { enabled: true, params: { lookback: 40 } },
     swing_break: { enabled: false },
     inside_bar_break: { enabled: false },
     rsi_reversal: {
