@@ -1106,6 +1106,34 @@ export function youtubeCandidates(): RuleCandidate[] {
     ),
   );
 
+  // —— Pass66 Donchian/Ichimoku/Keltner + P65 leftovers (2026-12-06) ——
+  out.push(
+    yt(
+      "false_break",
+      { lookback: 52 },
+      "web:Ichimoku",
+      "FB LB52 → PROMOTE 15m Pass66 score/ret-beats FB40 wr77.0% ret+0.53% n=74",
+    ),
+    yt(
+      "false_break",
+      { lookback: 26 },
+      "web:Ichimoku",
+      "FB LB26 — Pass66 4h score-beat FB32 but ret regresses; kept LB32",
+    ),
+    yt(
+      "swing_break",
+      { lookback: 20 },
+      "web:Donchian",
+      "Donchian swing BO — Pass66 floors fail / inferior vs desk FB",
+    ),
+    yt(
+      "bb_squeeze_break",
+      { period: 20, mult: 2, lookback: 20 },
+      "web:Keltner",
+      "Keltner≈BB squeeze — Pass66 no preferN beat vs live packs",
+    ),
+  );
+
   return dedupe(out);
 }
 
