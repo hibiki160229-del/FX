@@ -1,6 +1,6 @@
 # 円脈 ENMYAKU
 
-USD/JPY テクニカル分析＆ペーパー取引の Web アプリ（v1）。
+USD/JPY テクニカル分析＆シグナル仮損益の Web アプリ（v1）。
 
 ## 機能
 
@@ -11,7 +11,7 @@ USD/JPY テクニカル分析＆ペーパー取引の Web アプリ（v1）。
 - ルールベースのシグナルヒント（日本語）
 - エントリーアラート（トースト／お知らせフィード）
 - **スマホ Web Push** — サーバーが約1分ごとにシグナル監視。デスクを閉じてもプッシュ（PWA／ホーム画面追加。iOS は 16.4+ でホーム追加後）
-- ペーパー取引（残高・建玉・PnL・履歴、localStorage）
+- お知らせ連動の **シグナル仮損益**（浮動）と **固定仮損益**（TP/SL 圏ヒットで円建て固定）
 
 ## ライブ価格（デフォルト・無料）
 
@@ -70,10 +70,10 @@ Cursor クライアントまたは [Secrets 設定](https://cursor.com/dashboard
 | `GET /api/push/vapid` | Web Push 公開鍵 |
 | `POST /api/push/subscribe` | 購読登録 |
 | `POST /api/push/unsubscribe` | 購読解除 |
-| `GET /api/signals/recent` | サーバー監視のお知らせ + 固定/浮動仮損益 + ペーパー口座 |
+| `GET /api/signals/recent` | サーバー監視のお知らせ + 固定/浮動仮損益 |
 | `POST /api/signals/tick` | シグナル監視 keepalive（`mtmOnly` で浮動/固定 PnL のみ） |
-| `GET`/`PUT /api/paper` | 耐久ペーパー口座（タブ閉でも保持） |
-| `instrumentation.ts` → `startSignalWatcher()` | 約1分周期のシグナル監視＋お知らせ＋仮想発注＋TP/SL／約15秒周期の浮動仮損益 MTM（稼働中） |
+| `GET`/`PUT /api/paper` | レガシー耐久ペーパー口座（UI 非表示・新規自動発注なし） |
+| `instrumentation.ts` → `startSignalWatcher()` | 約1分周期のシグナル監視＋お知らせ＋TP/SL 固定仮損益／約15秒周期のシグナル仮損益 MTM（稼働中） |
 
 ### Web Push（任意・推奨）
 
@@ -102,7 +102,7 @@ npm run dev
 
 Cursor アプリはアイドルで休止しうるため、GitHub Actions（`.github/workflows/keepalive.yml`）が **5分ごと**に次を叩きます。
 
-- `POST /api/signals/tick` — シグナル監視＋仮想発注＋固定/浮動仮損益＋プッシュ
+- `POST /api/signals/tick` — シグナル監視＋固定/浮動仮損益＋プッシュ
 - `POST /api/analysis/tick` — 常時分析の keepalive
 - `POST /api/signals/tick` `{ "mtmOnly": true }` × 約7回（約30秒間隔） — 休止ブリッジ中のシグナル仮損益／TP・SL
 
@@ -130,6 +130,6 @@ curl -H "x-cursor-app-token: $CURSOR_API_KEY" https://enmyaku.apps.grok.bot/api/
 
 ## スコープ外（v1）
 
-- ライブブローカー / 実資金 / 自動発注（ペーパーのみ）
+- ライブブローカー / 実資金 / 自動発注 / ペーパー取引 UI
 - マルチペア
 - OANDA 本番（fxTrade）エンドポイント

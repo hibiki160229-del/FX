@@ -2,7 +2,7 @@ import { effectiveMarkForPnl, isUsableMark } from "@/lib/paper/zones";
 import type { PaperState, Position, TradeLogEntry, TradeSide } from "@/lib/types";
 
 export const INITIAL_BALANCE = 1_000_000; // JPY virtual
-export const LOT_JPY_NOTIONAL = 100_000; // 1 lot ≈ ¥100k notional for paper PnL
+export const LOT_JPY_NOTIONAL = 30_000; // 1 lot ≈ ¥30k notional for signal / paper PnL
 
 export type OpenMarketOpts = {
   takeProfit?: number;

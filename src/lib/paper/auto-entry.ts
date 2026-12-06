@@ -1,20 +1,16 @@
 import type { EntryAlert } from "@/lib/alerts";
 import { isOnOrAfterNoticeCutoff } from "@/lib/notices/cutoff";
 import { zoneAwarePnl } from "@/lib/paper/pnl";
-import {
-  applyTakeProfitStopLoss,
-  openMarket,
-  type OpenMarketOpts,
-} from "@/lib/paper/broker";
+import { openMarket, type OpenMarketOpts } from "@/lib/paper/broker";
 import { isUsableMark } from "@/lib/paper/zones";
 import {
+  listFixedPnlSnapshots,
   upsertFixedPnlSnapshots,
   type FixedPnlSnapshot,
 } from "@/lib/push/fixed-pnl-store";
 import {
   saveFloatingPnlState,
   type FloatingPnlState,
-  type FloatingPositionRow,
   type FloatingSignalRow,
 } from "@/lib/push/floating-pnl-store";
 import {
@@ -25,7 +21,7 @@ import { resolveLiveQuote } from "@/lib/providers";
 import type { PaperState, Position } from "@/lib/types";
 import { loadServerPaper, saveServerPaper } from "./server-store";
 
-/** Same default lot size as TradingDesk signal fills. */
+/** Same default lot size as legacy TradingDesk signal fills. */
 export const AUTO_SIGNAL_LOTS = 1;
 
 export type AutoEnterResult = {
@@ -35,9 +31,19 @@ export type AutoEnterResult = {
   position?: Position;
 };
 
+export type SignalFrozenFill = {
+  noticeId: string;
+  reason: "tp" | "sl";
+  pnl: number;
+  title: string;
+};
+
 export type ManagePaperResult = {
   paper: PaperState;
+  /** @deprecated Paper auto-close removed; always empty. */
   closed: { id: string; reason: "tp" | "sl"; pnl: number }[];
+  /** Newly frozen notice-side TP/SL rows (for push). */
+  signalFrozen: SignalFrozenFill[];
   fixedUpserted: number;
   floating: FloatingPnlState | null;
   mark: number | null;
@@ -62,7 +68,8 @@ function optsFromAlert(
 
 /**
  * Open one virtual ticket for a server notice / entry alert (idempotent).
- * Paper-only — never touches a live broker.
+ * Kept for API compatibility — callers should not use this after the paper
+ * trading UI was removed (notice-side fixed/floating PnL is enough).
  */
 export async function autoEnterFromAlert(
   alert: EntryAlert | ServerSignalNotice,
@@ -96,25 +103,6 @@ export async function autoEnterFromAlert(
   const saved = await saveServerPaper(next);
   const position = saved.positions.find((p) => p.sourceAlertId === alert.id);
   return { opened: true, paper: saved, position };
-}
-
-function fixedFromPosition(
-  pos: Position,
-  zone: "tp" | "sl",
-  pnl: number,
-  valuedAt: number,
-): FixedPnlSnapshot {
-  return {
-    key: `pos:${pos.id}`,
-    title: pos.note?.trim() || `建玉 ${pos.id}`,
-    when: pos.openedAt,
-    zone,
-    pnl: pnl === 0 ? 0 : pnl,
-    kind: "position",
-    side: pos.side,
-    valuedAt,
-    updatedAt: Date.now(),
-  };
 }
 
 function fixedFromNotice(
@@ -158,48 +146,29 @@ function floatingFromNotice(
   };
 }
 
-function floatingFromPosition(
-  pos: Position,
-  pnl: number,
-  move: number,
-  valuedAt: number,
-): FloatingPositionRow {
-  return {
-    key: `pos:${pos.id}`,
-    positionId: pos.id,
-    side: pos.side,
-    title: pos.note?.trim() || `建玉 ${pos.id}`,
-    when: pos.openedAt,
-    entryPrice: pos.entryPrice,
-    lots: pos.lots,
-    takeProfit: pos.takeProfit ?? null,
-    stopLoss: pos.stopLoss ?? null,
-    pnl: pnl === 0 ? 0 : pnl,
-    move,
-    valuedAt,
-  };
-}
-
 /**
- * Apply TP/SL to the durable paper book, freeze notice/position PnL rows,
- * and refresh open mark-to-market so phone/PC see the same シグナル仮損益 /
- * 含み損益 after being away.
+ * Notice-side TP/SL freeze + open シグナル仮損益 snapshot.
+ * Does not open/close the durable paper book (avoids orphan account and
+ * シグナル/建玉 double-count in 固定仮損益).
  */
 export async function manageOpenPaper(
   mark: number,
 ): Promise<ManagePaperResult> {
+  const paper = await loadServerPaper();
   if (!isUsableMark(mark)) {
-    const paper = await loadServerPaper();
-    return { paper, closed: [], fixedUpserted: 0, floating: null, mark: null };
+    return {
+      paper,
+      closed: [],
+      signalFrozen: [],
+      fixedUpserted: 0,
+      floating: null,
+      mark: null,
+    };
   }
 
-  let paper = await loadServerPaper();
   const snapshots: FixedPnlSnapshot[] = [];
   const floatingSignals: FloatingSignalRow[] = [];
-  const floatingPositions: FloatingPositionRow[] = [];
 
-  // Freeze signal-side rows from durable notices (no open ticket required).
-  // Non-frozen rows stay in the floating snapshot for closed-tab MTM.
   const notices = await listServerNotices();
   for (const n of notices) {
     if (!isOnOrAfterNoticeCutoff(n.receivedAt)) continue;
@@ -218,35 +187,16 @@ export async function manageOpenPaper(
     floatingSignals.push(floatingFromNotice(n, z.pnl, z.move, z.valuedAt));
   }
 
-  // Freeze still-open tickets before auto-close so remote 額 matches.
-  for (const pos of paper.positions) {
-    if (!isOnOrAfterNoticeCutoff(pos.openedAt)) continue;
-    const z = zoneAwarePnl(
-      pos.side,
-      pos.entryPrice,
-      mark,
-      pos.lots,
-      pos.takeProfit,
-      pos.stopLoss,
-    );
-    if (z.frozen && (z.zone === "tp" || z.zone === "sl")) {
-      snapshots.push(fixedFromPosition(pos, z.zone, z.pnl, z.valuedAt));
-      continue;
-    }
-    floatingPositions.push(floatingFromPosition(pos, z.pnl, z.move, z.valuedAt));
-  }
-
-  const { state: next, closed } = applyTakeProfitStopLoss(paper, mark);
-  if (closed.length > 0) {
-    paper = await saveServerPaper(next);
-  }
-
-  // Drop floating rows for tickets that just closed (still listed above from
-  // pre-close book when band-frozen — those belong in fixed only).
-  const closedIds = new Set(closed.map((c) => c.id));
-  const openFloatingPositions = floatingPositions.filter(
-    (p) => !closedIds.has(p.positionId),
-  );
+  const existing = await listFixedPnlSnapshots();
+  const existingKeys = new Set(existing.map((r) => r.key));
+  const signalFrozen: SignalFrozenFill[] = snapshots
+    .filter((s) => !existingKeys.has(s.key))
+    .map((s) => ({
+      noticeId: s.key.replace(/^sig:/, ""),
+      reason: s.zone,
+      pnl: s.pnl,
+      title: s.title,
+    }));
 
   let fixedUpserted = 0;
   if (snapshots.length > 0) {
@@ -260,19 +210,33 @@ export async function manageOpenPaper(
     signals: floatingSignals
       .sort((a, b) => b.when - a.when)
       .slice(0, 12),
-    positions: openFloatingPositions.sort((a, b) => b.when - a.when),
+    positions: [],
   });
 
-  return { paper, closed, fixedUpserted, floating, mark };
+  return {
+    paper,
+    closed: [],
+    signalFrozen,
+    fixedUpserted,
+    floating,
+    mark,
+  };
 }
 
-/** Resolve a live mid and manage the paper book (TP/SL + floating/fixed PnL). */
+/** Resolve a live mid and refresh notice-side floating/fixed PnL. */
 export async function tickPaperManagement(): Promise<ManagePaperResult> {
   const quote = await resolveLiveQuote();
   const mark = quote && isUsableMark(quote.mid) ? quote.mid : null;
   if (mark == null) {
     const paper = await loadServerPaper();
-    return { paper, closed: [], fixedUpserted: 0, floating: null, mark: null };
+    return {
+      paper,
+      closed: [],
+      signalFrozen: [],
+      fixedUpserted: 0,
+      floating: null,
+      mark: null,
+    };
   }
   return manageOpenPaper(mark);
 }

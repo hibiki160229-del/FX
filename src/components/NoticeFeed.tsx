@@ -1,6 +1,5 @@
 "use client";
 
-import type { EntryAlert } from "@/lib/alerts";
 import {
   filterNoticesFromCutoff,
   filterNoticesRecent,
@@ -15,7 +14,6 @@ type Props = {
   syncState?: "idle" | "ok" | "auth" | "error";
   onMarkAllRead: () => void;
   onClear: () => void;
-  onTrade?: (notice: SignalNotice) => void;
 };
 
 const FEED_CAP = 24;
@@ -38,34 +36,7 @@ function formatWhen(ms: number) {
   }
 }
 
-/** Map a notice back to a minimal EntryAlert shape for trade handlers. */
-export function noticeAsAlert(n: SignalNotice): EntryAlert {
-  return {
-    id: n.id,
-    side: n.side,
-    labelJa: n.labelJa,
-    title: n.title,
-    reasons: n.reasons,
-    signalIds: [],
-    strength: n.strength,
-    entryPrice: n.entryPrice,
-    takeProfit: n.takeProfit,
-    stopLoss: n.stopLoss,
-    risk: Math.abs(n.entryPrice - n.stopLoss),
-    rewardR: n.rewardR,
-    atr: null,
-    method: "pct",
-    at: n.at,
-  };
-}
-
-function NoticeRow({
-  n,
-  onTrade,
-}: {
-  n: SignalNotice;
-  onTrade?: (notice: SignalNotice) => void;
-}) {
+function NoticeRow({ n }: { n: SignalNotice }) {
   return (
     <li
       className={`notices__item notices__item--${n.side} ${n.read ? "" : "is-unread"}`}
@@ -91,17 +62,6 @@ function NoticeRow({
         {" · "}
         {n.rewardR}R
       </p>
-      {onTrade ? (
-        <button
-          type="button"
-          className={
-            n.side === "long" ? "btn btn--buy btn--sm" : "btn btn--sell btn--sm"
-          }
-          onClick={() => onTrade(n)}
-        >
-          {n.labelJa}で発注
-        </button>
-      ) : null}
     </li>
   );
 }
@@ -116,7 +76,6 @@ export function NoticeFeed({
   syncState = "idle",
   onMarkAllRead,
   onClear,
-  onTrade,
 }: Props) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -236,7 +195,7 @@ export function NoticeFeed({
         ) : (
           <ul className="notices__list">
             {list.map((n) => (
-              <NoticeRow key={`${n.id}:${n.receivedAt}`} n={n} onTrade={onTrade} />
+              <NoticeRow key={`${n.id}:${n.receivedAt}`} n={n} />
             ))}
           </ul>
         )}

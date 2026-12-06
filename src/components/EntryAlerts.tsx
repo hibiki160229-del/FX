@@ -9,8 +9,6 @@ import { useEffect, useRef, useState } from "react";
 
 type Props = {
   alerts: EntryAlert[];
-  /** Paper-trade from this alert (buy/sell + stored TP/SL). */
-  onTrade?: (alert: EntryAlert) => void;
   /** Fired once per new announceable alert (toast + お知らせ). */
   onAnnounce?: (alert: EntryAlert) => void;
 };
@@ -33,7 +31,7 @@ function notifyBrowser(alert: EntryAlert) {
   }
 }
 
-export function EntryAlerts({ alerts, onTrade, onAnnounce }: Props) {
+export function EntryAlerts({ alerts, onAnnounce }: Props) {
   const [toast, setToast] = useState<EntryAlert | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [notifState, setNotifState] = useState<
@@ -154,23 +152,14 @@ export function EntryAlerts({ alerts, onTrade, onAnnounce }: Props) {
               {" · "}
               {primary.rewardR}R
             </p>
-            {onTrade && (
-              <div className="entry-banner__actions">
-                <button
-                  type="button"
-                  className={
-                    primary.side === "long" ? "btn btn--buy" : "btn btn--sell"
-                  }
-                  data-testid="alert-trade"
-                  onClick={() => onTrade(primary)}
-                >
-                  {primary.labelJa}でペーパー発注
-                </button>
-                <a className="btn btn--ghost btn--sm" href="#notices">
-                  お知らせへ
-                </a>
-              </div>
-            )}
+            <div className="entry-banner__actions">
+              <a className="btn btn--ghost btn--sm" href="#notices">
+                お知らせへ
+              </a>
+              <a className="btn btn--ghost btn--sm" href="#signal-pnl">
+                シグナル仮損益
+              </a>
+            </div>
             <button
               type="button"
               className="entry-banner__more"

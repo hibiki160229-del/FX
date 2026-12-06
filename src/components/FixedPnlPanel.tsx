@@ -6,13 +6,13 @@ import {
   isOnOrAfterNoticeCutoff,
   type SignalNotice,
 } from "@/lib/notices";
+import { LOT_JPY_NOTIONAL } from "@/lib/paper/broker";
 import { isUsableMark, zoneAwarePnl, type LevelZone } from "@/lib/paper/pnl";
 import {
   loadFixedPnlLocal,
   mergeFixedPnlRows,
   saveFixedPnlLocal,
 } from "@/lib/pnl/fixed-storage";
-import type { PaperState } from "@/lib/types";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 const REF_LOTS = 1;
@@ -31,7 +31,6 @@ export type FixedPnlRemoteRow = {
 type Props = {
   mark: number;
   notices: SignalNotice[];
-  paper: PaperState | null;
   /** Server snapshots so phone shows 額 even before local freeze recompute. */
   remoteFixed?: FixedPnlRemoteRow[];
 };
@@ -74,19 +73,19 @@ type FixedItem = {
   when: number;
   zone: LevelZone;
   pnl: number;
-  kind: "signal" | "position";
-  side: "long" | "short" | "buy" | "sell";
+  kind: "signal";
+  side: "long" | "short";
   valuedAt: number;
 };
 
 /**
  * Always mounts the 固定仮損益 shell under シグナル仮損益.
  * Summary stays visible; history 一覧 expands via ＋.
- * Live freeze from notices/paper + shared server snapshots (cross-device 額).
+ * Live freeze from notices + shared server snapshots (cross-device 額).
+ * Notice-side only — paper 建玉 rows are ignored to avoid double-count.
  */
-export function FixedPnlPanel({ mark, notices, paper, remoteFixed = [] }: Props) {
+export function FixedPnlPanel({ mark, notices, remoteFixed = [] }: Props) {
   const markOk = isUsableMark(mark);
-  const positions = useMemo(() => paper?.positions ?? [], [paper]);
   const lastPublish = useRef("");
   const lastPublishAt = useRef(0);
   const pendingPayload = useRef<
@@ -96,8 +95,8 @@ export function FixedPnlPanel({ mark, notices, paper, remoteFixed = [] }: Props)
       when: number;
       zone: "tp" | "sl";
       pnl: number;
-      kind: "signal" | "position";
-      side: "long" | "short" | "buy" | "sell";
+      kind: "signal";
+      side: "long" | "short";
       valuedAt: number;
     }[] | null
   >(null);
@@ -132,31 +131,8 @@ export function FixedPnlPanel({ mark, notices, paper, remoteFixed = [] }: Props)
       });
     }
 
-    positions.forEach((p, idx) => {
-      if (!isOnOrAfterNoticeCutoff(p.openedAt)) return;
-      const row = zoneAwarePnl(
-        p.side,
-        p.entryPrice,
-        mark,
-        p.lots,
-        p.takeProfit,
-        p.stopLoss,
-      );
-      if (!row.frozen || (row.zone !== "tp" && row.zone !== "sl")) return;
-      items.push({
-        key: `pos:${p.id}`,
-        title: p.note?.trim() || `建玉 #${idx + 1}`,
-        when: p.openedAt,
-        zone: row.zone,
-        pnl: row.pnl,
-        kind: "position",
-        side: p.side,
-        valuedAt: row.valuedAt,
-      });
-    });
-
     return items;
-  }, [notices, positions, mark, markOk]);
+  }, [notices, mark, markOk]);
 
   // Publish live freezes so the other device (phone) can show 額.
   // Throttle to ≤1 POST / 5s — mark ticks would otherwise POST every poll.
@@ -220,13 +196,15 @@ export function FixedPnlPanel({ mark, notices, paper, remoteFixed = [] }: Props)
       if (!isOnOrAfterNoticeCutoff(r.when)) continue;
       if (r.zone !== "tp" && r.zone !== "sl") continue;
       if (!Number.isFinite(r.pnl)) continue;
+      // Notice-side only — skip legacy paper position snapshots.
+      if (r.kind === "position" || r.key.startsWith("pos:")) continue;
       map.set(r.key, {
         key: r.key,
         title: r.title,
         when: r.when,
         zone: r.zone,
         pnl: r.pnl === 0 ? 0 : r.pnl,
-        kind: r.kind,
+        kind: "signal",
         side: "long",
         valuedAt: Number.NaN,
       });
@@ -280,8 +258,9 @@ export function FixedPnlPanel({ mark, notices, paper, remoteFixed = [] }: Props)
         </button>
       </header>
       <p className="pnl__card-lead">
-        利確圏・損切圏ヒットで円建て固定したペーパー評価です（これ以上の値動きは反映しません）。
-        2026年11月30日（Asia/Tokyo）以降のシグナル・建玉のみ集計します（11/29以前は非表示）。
+        利確圏・損切圏ヒットで円建て固定したお知らせシグナル評価です（これ以上の値動きは反映しません。
+        参考 {REF_LOTS} lot＝約 {yen(REF_LOTS * LOT_JPY_NOTIONAL)} 想定）。
+        2026年11月30日（Asia/Tokyo）以降のシグナルのみ集計します（11/29以前は非表示）。
         履歴は ＋ で開きます。
       </p>
 
@@ -322,7 +301,7 @@ export function FixedPnlPanel({ mark, notices, paper, remoteFixed = [] }: Props)
           {fixedOverview.items.length === 0 ? (
             <p className="pnl__empty">
               {markOk || remoteFixed.length > 0
-                ? "圏内固定中のシグナル・建玉はありません（11/30以降）"
+                ? "圏内固定中のシグナルはありません（11/30以降）"
                 : "現在値の取得待ちです"}
             </p>
           ) : (
@@ -335,8 +314,7 @@ export function FixedPnlPanel({ mark, notices, paper, remoteFixed = [] }: Props)
                       <li key={item.key} className="pnl__row pnl__row--frozen">
                         <div className="pnl__row-top">
                           <span className="pnl__side pnl__side--neutral">
-                            {item.kind === "signal" ? "シグナル" : "建玉"} ·{" "}
-                            {zoneLabel(item.zone)}
+                            シグナル · {zoneLabel(item.zone)}
                           </span>
                           <time className="pnl__when">
                             {formatWhen(item.when)}
@@ -359,8 +337,7 @@ export function FixedPnlPanel({ mark, notices, paper, remoteFixed = [] }: Props)
                       <li key={item.key} className="pnl__row pnl__row--frozen">
                         <div className="pnl__row-top">
                           <span className="pnl__side pnl__side--neutral">
-                            {item.kind === "signal" ? "シグナル" : "建玉"} ·{" "}
-                            {zoneLabel(item.zone)}
+                            シグナル · {zoneLabel(item.zone)}
                           </span>
                           <time className="pnl__when">
                             {formatWhen(item.when)}
@@ -383,8 +360,7 @@ export function FixedPnlPanel({ mark, notices, paper, remoteFixed = [] }: Props)
                       <li key={item.key} className="pnl__row pnl__row--frozen">
                         <div className="pnl__row-top">
                           <span className="pnl__side pnl__side--neutral">
-                            {item.kind === "signal" ? "シグナル" : "建玉"} ·{" "}
-                            {zoneLabel(item.zone)}
+                            シグナル · {zoneLabel(item.zone)}
                           </span>
                           <time className="pnl__when">
                             {formatWhen(item.when)}

@@ -17,7 +17,7 @@ const body = Noto_Sans_JP({
 });
 
 export const metadata: Metadata = {
-  title: "マネーゲーム — USD/JPY テクニカル分析＆ペーパー取引",
+  title: "マネーゲーム — USD/JPY テクニカル分析＆シグナル仮損益",
   description:
     "ドル円の準リアルタイムチャート、通過したテクニカルのエントリー／利確／損切、仮想取引。自動発注は対象外。",
   manifest: "/manifest.webmanifest",
