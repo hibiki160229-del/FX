@@ -260,7 +260,7 @@ function overlayRuleSet(
  * Per-interval packs — floors unchanged (WR≥50%, ret>0, n≥4, MDD≤25%; prefer n≥20).
  * H1 desk stays DEFAULT_RULE_SET. Short TFs run desk core where floors pass,
  * plus TF-scoped HOLD extras (consol / alt FB / squeeze) — not H1 desk replace.
- * BT: Yahoo Pass69 2026-12-06 (FB/RSI/BB grids + Pass68 leftovers).
+ * BT: Yahoo Pass70 2026-12-06 (swing/ma grids + Pass69 leftovers).
  */
 export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
   "1h": overlayRuleSet(DEFAULT_RULE_SET, {
@@ -314,14 +314,14 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 15m: RSI10 + BB10×1.5 (Pass69 ret) + FB55 (Pass69 score)
+  // 15m: RSI10 + BB10×1.5 (Pass69) + FB48 (Pass70 ret-beats FB55)
   "15m": overlayRuleSet(DEFAULT_RULE_SET, {
     rsi_reversal: {
       enabled: true,
       params: { period: 10, oversold: 30, overbought: 70 },
     },
     bb_touch: { enabled: true, params: { period: 10, mult: 1.5 } },
-    false_break: { enabled: true, params: { lookback: 55 } },
+    false_break: { enabled: true, params: { lookback: 48 } },
     consol_break: {
       enabled: false,
       params: { window: 10, maxRangeAtr: 1.5, atrPeriod: 14 },
