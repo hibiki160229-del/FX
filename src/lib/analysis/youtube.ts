@@ -1169,6 +1169,34 @@ export function youtubeCandidates(): RuleCandidate[] {
     ),
   );
 
+  // —— Pass68 MA bounce / consol ATR + P67 leftovers (2026-12-06) ——
+  out.push(
+    yt(
+      "ma_bounce",
+      { period: 20, kind: "ema", trendPeriod: 200 },
+      "web:Rayner",
+      "EMA20+200 bounce — Pass68 WR≪50% all TFs; rejected",
+    ),
+    yt(
+      "ema_cross",
+      { fast: 20, slow: 50 },
+      "web:Rayner",
+      "EMA20/50 — Pass68 floors fail / inferior vs desk",
+    ),
+    yt(
+      "consol_break",
+      { window: 12, maxRangeAtr: 1.5, atrPeriod: 14 },
+      "web:structure",
+      "Consol 12/1.5 — Pass68 1m floors pass n=15 < preferN; desk consol9 kept",
+    ),
+    yt(
+      "false_break",
+      { lookback: 26 },
+      "web:Ichimoku",
+      "FB LB26 — Pass68 4h score-hint again; ret still below FB32; kept LB32",
+    ),
+  );
+
   return dedupe(out);
 }
 
