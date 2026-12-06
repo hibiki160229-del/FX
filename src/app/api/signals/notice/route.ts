@@ -9,6 +9,7 @@ import {
   sendPushToAll,
   upsertServerNotices,
 } from "@/lib/push";
+import { requirePrivilegedAccess } from "@/lib/server/auth";
 import { NextResponse } from "next/server";
 
 export const runtime = "nodejs";
@@ -141,6 +142,14 @@ function parseSyncNotice(raw: unknown): SyncNotice | null {
  */
 export async function POST(req: Request) {
   try {
+    const auth = await requirePrivilegedAccess(req);
+    if (!auth.ok) {
+      return NextResponse.json(
+        { error: "authorization required", reason: auth.reason },
+        { status: 403 },
+      );
+    }
+
     const body = (await req.json()) as {
       alert?: unknown;
       alerts?: unknown;

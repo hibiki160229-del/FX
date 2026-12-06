@@ -111,19 +111,25 @@ Cursor アプリはアイドルで休止しうるため、GitHub Actions（`.git
 公式ドキュメント（[Apps](https://cursor.com/docs/cloud-agent/apps)）では、Private アプリへのスクリプトアクセスは **次のヘッダだけ**です（`Authorization: Bearer` は `api.cursor.com` 用で、`*.apps.grok.bot` では使いません）:
 
 ```bash
-curl -H "x-cursor-app-token: $CURSOR_API_KEY" https://enmyaku.apps.grok.bot/api/signals/tick
+# Private gate (platform) + dedicated app admin/keepalive (never reuse CURSOR_API_KEY as admin)
+curl -H "x-cursor-app-token: $CURSOR_API_KEY" \
+  -H "x-enmyaku-admin-token: $ENMYAKU_KEEPALIVE_TOKEN" \
+  https://enmyaku.apps.grok.bot/api/signals/tick
 ```
+
+Privileged routes (`/api/analyze`, `/api/analysis/tick`, `/api/signals/tick`, `/api/signals/notice`) require a dedicated `ENMYAKU_ADMIN_TOKEN` / `ENMYAKU_KEEPALIVE_TOKEN` / `ANALYSIS_ADMIN_TOKEN`, **or** a verified Cursor identity (signed-in private/team viewer or admitted API-key caller). They fail closed when neither is present. `CURSOR_API_KEY` opens the private-app gate only — it is not accepted as the app admin secret.
 
 ### セットアップ（推奨・キー不要）
 
 1. Apps dashboard → **enmyaku** → **Access** → **Who can access** → **Public**  
-2. GitHub Actions で `keepalive` を **Run workflow** → JSON に `"ok": true` を確認  
+2. Bind app secret `ENMYAKU_KEEPALIVE_TOKEN` (and set the same value in GitHub Actions secrets)  
+3. GitHub Actions で `keepalive` を **Run workflow** → JSON に `"ok": true` を確認  
 
 ### Private のまま API キーで起こす場合
 
 1. Dashboard → **API Keys** → **User** タブで、**アプリ所有者本人**の Personal API key を新規作成し、表示された値をそのままコピー（表のマスク値は不可）  
 2. チーム利用時: Apps dashboard のチーム管理者設定で **Allow API keys opening apps** を **ON**（オフだと正しいキーでも 401）  
-3. GitHub → FX → Settings → Secrets and variables → Actions → `CURSOR_API_KEY`（または `ENMYAKU_KEEPALIVE_TOKEN`）をその値で更新（末尾改行なし）  
+3. GitHub → FX → Settings → Secrets and variables → Actions → `CURSOR_API_KEY`（ゲート用）と、別値の `ENMYAKU_KEEPALIVE_TOKEN`（アプリ認可用）を設定（末尾改行なし）  
 4. Actions → **keepalive** → **Run workflow** → `"ok": true`  
 
 コード側の in-process `setInterval` だけでは、ホストがアイドル休止すると止まります。プラットフォーム公式の「ゲートを通らない内部 cron」はドキュメント上ありません。

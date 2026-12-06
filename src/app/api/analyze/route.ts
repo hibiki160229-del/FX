@@ -10,7 +10,11 @@ import {
 } from "@/lib/analysis/rate-limit";
 import { tickAnalysis } from "@/lib/analysis/scheduler";
 import { getLastAnalysisResult } from "@/lib/analysis/server-store";
-import { requireAdminToken } from "@/lib/server/auth";
+import {
+  sanitizeOhlcvInterval,
+  sanitizeOhlcvRange,
+} from "@/lib/data/ohlcv-allowlist";
+import { requirePrivilegedAccess } from "@/lib/server/auth";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +27,7 @@ export const maxDuration = 60;
  * Body (optional JSON): { range?, interval?, includeWeb?, autoPromote? }
  */
 export async function POST(req: Request) {
-  const auth = requireAdminToken(req);
+  const auth = await requirePrivilegedAccess(req);
   if (!auth.ok) {
     return NextResponse.json(
       { error: "admin authorization required", reason: auth.reason },
@@ -65,14 +69,14 @@ export async function POST(req: Request) {
       // empty body ok
     }
 
-    const range =
-      typeof body.range === "string" && body.range.length < 12
-        ? body.range
-        : DEFAULT_ANALYSIS_RANGE;
-    const interval =
-      typeof body.interval === "string" && body.interval.length < 8
-        ? body.interval
-        : DEFAULT_ANALYSIS_INTERVAL;
+    const range = sanitizeOhlcvRange(
+      typeof body.range === "string" ? body.range : null,
+      DEFAULT_ANALYSIS_RANGE,
+    );
+    const interval = sanitizeOhlcvInterval(
+      typeof body.interval === "string" ? body.interval : null,
+      DEFAULT_ANALYSIS_INTERVAL,
+    );
     const includeWeb = body.includeWeb !== false;
     const autoPromote = body.autoPromote !== false;
 

@@ -8,7 +8,7 @@ import {
   takeRateLimit,
 } from "@/lib/analysis/rate-limit";
 import { TICK_RATE_LIMIT } from "@/lib/analysis/loop-config";
-import { requireAdminToken } from "@/lib/server/auth";
+import { requirePrivilegedAccess } from "@/lib/server/auth";
 import { NextResponse } from "next/server";
 
 export const runtime = "nodejs";
@@ -21,7 +21,7 @@ export const maxDuration = 60;
  * only refresh floating/fixed PnL + TP/SL (densified closed-PC keepalive).
  */
 export async function POST(req: Request) {
-  const auth = requireAdminToken(req);
+  const auth = await requirePrivilegedAccess(req);
   if (!auth.ok) {
     return NextResponse.json(
       { ok: false, error: "admin authorization required", reason: auth.reason },
