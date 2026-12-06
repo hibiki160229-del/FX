@@ -6,6 +6,7 @@ import {
   isOnOrAfterNoticeCutoff,
   type SignalNotice,
 } from "@/lib/notices";
+import { LOT_JPY_NOTIONAL } from "@/lib/paper/broker";
 import { isUsableMark, zoneAwarePnl, type LevelZone } from "@/lib/paper/pnl";
 import {
   loadFixedPnlLocal,
@@ -257,7 +258,8 @@ export function FixedPnlPanel({ mark, notices, remoteFixed = [] }: Props) {
         </button>
       </header>
       <p className="pnl__card-lead">
-        利確圏・損切圏ヒットで円建て固定したお知らせシグナル評価です（これ以上の値動きは反映しません）。
+        利確圏・損切圏ヒットで円建て固定したお知らせシグナル評価です（これ以上の値動きは反映しません。
+        参考 {REF_LOTS} lot＝約 {yen(REF_LOTS * LOT_JPY_NOTIONAL)} 想定）。
         2026年11月30日（Asia/Tokyo）以降のシグナルのみ集計します（11/29以前は非表示）。
         履歴は ＋ で開きます。
       </p>

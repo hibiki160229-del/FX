@@ -18,7 +18,7 @@ function direction(side: PnlSide): 1 | -1 {
   return side === "long" || side === "buy" ? 1 : -1;
 }
 
-/** Price move → JPY paper PnL (same notional as the paper broker). */
+/** Price move → JPY PnL (1 lot = LOT_JPY_NOTIONAL; currently ¥30,000). */
 export function pricePnlJpy(
   side: PnlSide,
   entryPrice: number,
