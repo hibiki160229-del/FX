@@ -260,7 +260,7 @@ function overlayRuleSet(
  * Per-interval packs — floors unchanged (WR≥50%, ret>0, n≥4, MDD≤25%; prefer n≥20).
  * H1 desk stays DEFAULT_RULE_SET. Short TFs run desk core where floors pass,
  * plus TF-scoped HOLD extras (consol / alt FB / squeeze) — not H1 desk replace.
- * BT: Yahoo Pass64 2026-12-06 (Formiq MACD/BB + OpoFinance EMA + P63 leftovers).
+ * BT: Yahoo Pass65 2026-12-06 (USDJPY carry-trend + Pass64 leftovers).
  */
 export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
   "1h": overlayRuleSet(DEFAULT_RULE_SET, {
@@ -355,10 +355,10 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 4h: Formiq BB10×2 + RSI14 40/60 (Pass64) + FB LB20 (Pass63)
+  // 4h: Formiq BB10×2 + RSI14 40/60 (Pass64) + FB LB32 (Pass65 ret-beats LB20)
   "4h": overlayRuleSet(DEFAULT_RULE_SET, {
     bb_touch: { enabled: true, params: { period: 10, mult: 2 } },
-    false_break: { enabled: true, params: { lookback: 20 } },
+    false_break: { enabled: true, params: { lookback: 32 } },
     swing_break: { enabled: false },
     inside_bar_break: { enabled: false },
     rsi_reversal: {

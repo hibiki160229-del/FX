@@ -1078,7 +1078,36 @@ export function youtubeCandidates(): RuleCandidate[] {
     ),
   );
 
+  // —— Pass65 USDJPY carry-trend + P64 leftovers (2026-12-06) ——
+  out.push(
+    yt(
+      "false_break",
+      { lookback: 32 },
+      "web:BacktestingMax",
+      "FB LB32 → PROMOTE 4h Pass65 ret-beats LB20 wr66.7% ret+1.02% n=27",
+    ),
+    yt(
+      "ema_cross",
+      { fast: 9, slow: 21 },
+      "web:carry-trend",
+      "Carry EMA9/21 — Pass65 floors fail / inferior vs desk",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 14, oversold: 45, overbought: 55 },
+      "web:carry-trend",
+      "RSI mid50 band — Pass65 NEW★ several TFs but desk RSI kept (score)",
+    ),
+    yt(
+      "bb_touch",
+      { period: 20, mult: 2 },
+      "web:Formiq",
+      "BB20×2 — Pass65 30m strong but BB×2.5 desk kept (higher score)",
+    ),
+  );
+
   return dedupe(out);
 }
+
 
 
