@@ -1343,6 +1343,34 @@ export function youtubeCandidates(): RuleCandidate[] {
     ),
   );
 
+  // —— Pass74 champion retest + consol hunt + P73 leftovers (2026-12-06) ——
+  out.push(
+    yt(
+      "rsi_reversal",
+      { period: 4, oversold: 30, overbought: 70 },
+      "web:champ-RSI",
+      "RSI4 30/70 — Pass74 1h score-hint vs RSI8 but ret regresses; kept RSI8",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 9, oversold: 25, overbought: 75 },
+      "web:champ-RSI",
+      "RSI9 25/75 — Pass74 5m near-miss again (scoreΔ<0.025, ret↓)",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 10, oversold: 28, overbought: 72 },
+      "web:champ-RSI",
+      "RSI10 28/72 — Pass74 5m near-miss (mild score/ret under gates)",
+    ),
+    yt(
+      "consol_break",
+      { window: 8, maxRangeAtr: 1.5, atrPeriod: 14 },
+      "web:consol-hunt",
+      "Consol enable hunt — Pass74 no preferN WR≥55% new TF enable",
+    ),
+  );
+
   return dedupe(out);
 }
 
