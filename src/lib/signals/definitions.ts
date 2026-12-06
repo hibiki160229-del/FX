@@ -260,7 +260,7 @@ function overlayRuleSet(
  * Per-interval packs — floors unchanged (WR≥50%, ret>0, n≥4, MDD≤25%; prefer n≥20).
  * H1 desk stays DEFAULT_RULE_SET. Short TFs run desk core where floors pass,
  * plus TF-scoped HOLD extras (consol / alt FB / squeeze) — not H1 desk replace.
- * BT: Yahoo Pass74 2026-12-06 (champion retest + consol hunt + Pass73 leftovers).
+ * BT: Yahoo Pass75 2026-12-06 (ma_bounce hunt + RSI9 micro + FB/BB near-miss + P74 leftovers).
  */
 export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
   "1h": overlayRuleSet(DEFAULT_RULE_SET, {
@@ -355,9 +355,9 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 4h: Formiq BB10×2 + RSI14 40/60 + FB LB40 (Pass69 score/ret-beats LB32)
+  // 4h: BB22×2.5 (Pass75 ret-beats BB10×2) + RSI14 40/60 + FB LB40
   "4h": overlayRuleSet(DEFAULT_RULE_SET, {
-    bb_touch: { enabled: true, params: { period: 10, mult: 2 } },
+    bb_touch: { enabled: true, params: { period: 22, mult: 2.5 } },
     false_break: { enabled: true, params: { lookback: 40 } },
     swing_break: { enabled: false },
     inside_bar_break: { enabled: false },
