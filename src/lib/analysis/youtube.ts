@@ -1265,6 +1265,28 @@ export function youtubeCandidates(): RuleCandidate[] {
     ),
   );
 
+  // —— Pass71 BB squeeze + consol + FB-trend + P70 leftovers (2026-12-06) ——
+  out.push(
+    yt(
+      "bb_squeeze_break",
+      { period: 20, mult: 2, lookback: 20 },
+      "web:squeeze",
+      "BB squeeze grid — Pass71 no preferN WR≥55% beat; rejected",
+    ),
+    yt(
+      "consol_break",
+      { window: 10, maxRangeAtr: 1.5, atrPeriod: 14 },
+      "web:consol",
+      "Consol denser sweep — Pass71 no promote vs desk consol9",
+    ),
+    yt(
+      "false_break",
+      { lookback: 40, trendPeriod: 100, trendKind: "ema" },
+      "web:FB-trend",
+      "FB+trend filter — Pass71 no score/ret beat vs plain FB packs",
+    ),
+  );
+
   return dedupe(out);
 }
 
