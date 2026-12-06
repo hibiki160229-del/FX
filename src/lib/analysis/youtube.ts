@@ -1427,6 +1427,34 @@ export function youtubeCandidates(): RuleCandidate[] {
     ),
   );
 
+  // —— Pass77 RSI9 fine + squeeze/swing hunt + FB near + P76 leftovers (2026-12-06) ——
+  out.push(
+    yt(
+      "rsi_reversal",
+      { period: 9, oversold: 26, overbought: 77 },
+      "web:RSI9-fine",
+      "RSI9 26/77 → PROMOTE 5m Pass77 ret-beats RSI9 25/78 wr79.3% ret+0.78% n=58",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 9, oversold: 25, overbought: 79 },
+      "web:RSI9-fine",
+      "RSI9 25/79 → PROMOTE 1h Pass77 score-beats RSI8 20/80 wr73.1% score0.785 n=26",
+    ),
+    yt(
+      "bb_squeeze_break",
+      { period: 20, mult: 2, lookback: 20 },
+      "web:squeeze",
+      "BB squeeze enable hunt — Pass77 no preferN WR≥55% new TF enable",
+    ),
+    yt(
+      "swing_break",
+      { lookback: 20 },
+      "web:swing-hunt",
+      "Swing enable hunt — Pass77 no preferN WR≥55% new TF enable",
+    ),
+  );
+
   return dedupe(out);
 }
 
