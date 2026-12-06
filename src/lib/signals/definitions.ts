@@ -260,23 +260,23 @@ function overlayRuleSet(
  * Per-interval packs — floors unchanged (WR≥50%, ret>0, n≥4, MDD≤25%; prefer n≥20).
  * H1 desk stays DEFAULT_RULE_SET. Short TFs run desk core where floors pass,
  * plus TF-scoped HOLD extras (consol / alt FB / squeeze) — not H1 desk replace.
- * BT: Yahoo Pass71 2026-12-06 (BB squeeze + consol + FB-trend + Pass70 leftovers).
+ * BT: Yahoo Pass72 2026-12-06 (short RSI + BB/FB fine grids + Pass71 leftovers).
  */
 export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
   "1h": overlayRuleSet(DEFAULT_RULE_SET, {
     // Pass64: Formiq BB30×2.5 ret-beats gaitame BB21×2.5
     bb_touch: { enabled: true, params: { period: 30, mult: 2.5 } },
-    // Pass69: RSI5 30/70 ret-beats RSI14 35/65
+    // Pass72: RSI4 30/70 score/ret-beats RSI5 30/70
     rsi_reversal: {
       enabled: true,
-      params: { period: 5, oversold: 30, overbought: 70 },
+      params: { period: 4, oversold: 30, overbought: 70 },
     },
   }),
   "60m": overlayRuleSet(DEFAULT_RULE_SET, {
     bb_touch: { enabled: true, params: { period: 30, mult: 2.5 } },
     rsi_reversal: {
       enabled: true,
-      params: { period: 5, oversold: 30, overbought: 70 },
+      params: { period: 4, oversold: 30, overbought: 70 },
     },
   }),
   // 1m: RSI7 + BB10×1.5 (Pass69 ret-beat) + consol 9/1.5 + FB13
@@ -298,14 +298,14 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 5m: RSI8 25/75 (Pass61 クロユキ/GO) + gaitame BB21×2 + FB50
+  // 5m: RSI8 25/75 + BB21×2 + FB49 (Pass72 ret-beats FB50)
   "5m": overlayRuleSet(DEFAULT_RULE_SET, {
     rsi_reversal: {
       enabled: true,
       params: { period: 8, oversold: 25, overbought: 75 },
     },
     bb_touch: { enabled: true, params: { period: 21, mult: 2 } },
-    false_break: { enabled: true, params: { lookback: 50 } },
+    false_break: { enabled: true, params: { lookback: 49 } },
     consol_break: {
       enabled: false,
       params: { window: 6, maxRangeAtr: 1.2, atrPeriod: 14 },
