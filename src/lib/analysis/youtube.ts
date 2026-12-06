@@ -1237,6 +1237,34 @@ export function youtubeCandidates(): RuleCandidate[] {
     ),
   );
 
+  // —— Pass70 swing/ma grids + P69 leftovers (2026-12-06) ——
+  out.push(
+    yt(
+      "false_break",
+      { lookback: 48 },
+      "web:FB-grid",
+      "FB LB48 → PROMOTE 15m Pass70 ret-beats LB55 wr76.9% ret+0.72% n=78",
+    ),
+    yt(
+      "swing_break",
+      { lookback: 20 },
+      "web:swing-grid",
+      "Swing BO grid — Pass70 floors fail all TFs",
+    ),
+    yt(
+      "ma_cross",
+      { fast: 20, slow: 50 },
+      "web:ma-cross",
+      "MA/EMA crosses — Pass70 floors fail all TFs",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 9, oversold: 25, overbought: 75 },
+      "web:RSI-grid",
+      "RSI9 25/75 — Pass70 5m near-miss again (scoreΔ<0.025, ret↓)",
+    ),
+  );
+
   return dedupe(out);
 }
 
