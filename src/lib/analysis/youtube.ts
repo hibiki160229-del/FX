@@ -936,5 +936,45 @@ export function youtubeCandidates(): RuleCandidate[] {
     ),
   );
 
+  // —— Pass61 幻冬舎GO 7STEP + YT (2026-12-06) ——
+  out.push(
+    yt(
+      "ma_cross",
+      { fast: 5, slow: 30 },
+      "web:GO",
+      "7STEP SMA5/30 GC on 15m stated TF — DROP wr25% ret−",
+    ),
+    yt(
+      "ma_bounce",
+      { period: 5, kind: "sma", trendPeriod: 30 },
+      "web:GO",
+      "7STEP 2nd-bounce≈MA5+30 — DROP on 15m",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 9, oversold: 30, overbought: 70 },
+      "web:GO",
+      "7STEP RSI30 bounce proxy — KEEP候補 15m; H1 RSI14 kept (better ret)",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 8, oversold: 25, overbought: 75 },
+      "クロユキFX",
+      "RSI8 25/75 → PROMOTE 5m Pass61 wr78.2% ret+0.78% n=78",
+    ),
+    yt(
+      "bb_touch",
+      { period: 21, mult: 3 },
+      "web:GO",
+      "BB21×3 extreme — 15m PASS but BB×1 desk kept (higher score)",
+    ),
+    yt(
+      "bb_squeeze_break",
+      { period: 21, mult: 2, lookback: 21 },
+      "web:GO",
+      "squeeze→BO LB21 — Pass61 short-TF floors fail / inferior",
+    ),
+  );
+
   return dedupe(out);
 }
