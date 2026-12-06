@@ -1287,6 +1287,34 @@ export function youtubeCandidates(): RuleCandidate[] {
     ),
   );
 
+  // —— Pass72 short RSI + BB/FB fine + P71 leftovers (2026-12-06) ——
+  out.push(
+    yt(
+      "false_break",
+      { lookback: 49 },
+      "web:FB-fine",
+      "FB LB49 → PROMOTE 5m Pass72 ret-beats LB50 wr73.6% ret+0.78% n=235",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 4, oversold: 30, overbought: 70 },
+      "web:RSI-short",
+      "RSI4 30/70 → PROMOTE 1h Pass72 score/ret-beats RSI5 wr71.3% ret+0.78% n=129",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 11, oversold: 30, overbought: 70 },
+      "web:RSI-short",
+      "RSI11 30/70 — Pass72 1m score-hint but ret WEAK; rejected",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 9, oversold: 25, overbought: 75 },
+      "web:RSI-short",
+      "RSI9 25/75 — Pass72 5m near-miss again (scoreΔ<0.025, ret↓)",
+    ),
+  );
+
   return dedupe(out);
 }
 
