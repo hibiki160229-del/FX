@@ -32,19 +32,23 @@ jobs:
           APP_URL: https://enmyaku.apps.grok.bot
         run: |
           set -euo pipefail
-          # Prefer dedicated keepalive secret; fall back to CURSOR_API_KEY.
-          RAW="${ENMYAKU_KEEPALIVE_TOKEN:-${CURSOR_API_KEY:-}}"
-          # Secrets often pick up trailing newlines from paste — strip them.
-          TOKEN="$(printf '%s' "${RAW}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          # Platform gate (private apps): CURSOR_API_KEY → x-cursor-app-token only.
+          # App-level auth: ENMYAKU_KEEPALIVE_TOKEN → x-enmyaku-admin-token
+          # (never reuse CURSOR_API_KEY as the app admin secret).
+          GATE_RAW="${CURSOR_API_KEY:-}"
+          ADMIN_RAW="${ENMYAKU_KEEPALIVE_TOKEN:-}"
+          GATE="$(printf '%s' "${GATE_RAW}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          ADMIN="$(printf '%s' "${ADMIN_RAW}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 
-          if [ -n "${TOKEN}" ]; then
-            echo "Using x-cursor-app-token only (docs for private apps)"
-            echo "token_len=${#TOKEN} prefix=$(printf '%s' "${TOKEN}" | cut -c1-5)…"
-            if printf '%s' "${TOKEN}" | grep -q '[[:space:]]'; then
-              echo "::warning::Token still contains whitespace after trim — recreate the GitHub secret."
-            fi
+          if [ -n "${GATE}" ]; then
+            echo "Using x-cursor-app-token for private-app gate (token_len=${#GATE})"
           else
-            echo "No CURSOR_API_KEY / ENMYAKU_KEEPALIVE_TOKEN — expecting Public app access"
+            echo "No CURSOR_API_KEY — expecting Public app access at the gate"
+          fi
+          if [ -n "${ADMIN}" ]; then
+            echo "Using x-enmyaku-admin-token for app auth (token_len=${#ADMIN})"
+          else
+            echo "No ENMYAKU_KEEPALIVE_TOKEN — relying on Cursor identity from API key / signed-in viewer"
           fi
 
           curl_args=(
@@ -56,9 +60,12 @@ jobs:
             -H "Accept: application/json"
             --max-time 90
           )
-          if [ -n "${TOKEN}" ]; then
+          if [ -n "${GATE}" ]; then
             # Docs-only header for *.apps.grok.bot — no Authorization Bearer.
-            curl_args+=(-H "x-cursor-app-token: ${TOKEN}")
+            curl_args+=(-H "x-cursor-app-token: ${GATE}")
+          fi
+          if [ -n "${ADMIN}" ]; then
+            curl_args+=(-H "x-enmyaku-admin-token: ${ADMIN}")
           fi
 
           code=$(curl "${curl_args[@]}" -d '{}' "${APP_URL}/api/signals/tick")
@@ -66,7 +73,7 @@ jobs:
           head -c 800 /tmp/tick.json || true
           echo
           if [ "${code}" = "401" ] || [ "${code}" = "403" ]; then
-            echo "::error::Private gate blocked keepalive (HTTP ${code}). Docs require header x-cursor-app-token only. Check: (1) personal Cursor API key owned by the app owner in GitHub Secret CURSOR_API_KEY, (2) Apps dashboard → team admin → Allow API keys opening apps is ON, (3) or set Who can access → Public."
+            echo "::error::Keepalive blocked (HTTP ${code}). Check: (1) CURSOR_API_KEY as x-cursor-app-token for private gate, (2) ENMYAKU_KEEPALIVE_TOKEN as x-enmyaku-admin-token (or API-key identity), (3) Allow API keys opening apps, or Public access."
             exit 1
           fi
           if grep -qiE '<!doctype|sign_in_required|<html' /tmp/tick.json; then
@@ -89,8 +96,8 @@ jobs:
           APP_URL: https://enmyaku.apps.grok.bot
         run: |
           set -euo pipefail
-          RAW="${ENMYAKU_KEEPALIVE_TOKEN:-${CURSOR_API_KEY:-}}"
-          TOKEN="$(printf '%s' "${RAW}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          GATE="$(printf '%s' "${CURSOR_API_KEY:-}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          ADMIN="$(printf '%s' "${ENMYAKU_KEEPALIVE_TOKEN:-}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 
           curl_args=(
             -sS
@@ -101,8 +108,11 @@ jobs:
             -H "Accept: application/json"
             --max-time 120
           )
-          if [ -n "${TOKEN}" ]; then
-            curl_args+=(-H "x-cursor-app-token: ${TOKEN}")
+          if [ -n "${GATE}" ]; then
+            curl_args+=(-H "x-cursor-app-token: ${GATE}")
+          fi
+          if [ -n "${ADMIN}" ]; then
+            curl_args+=(-H "x-enmyaku-admin-token: ${ADMIN}")
           fi
 
           code=$(curl "${curl_args[@]}" -d '{}' "${APP_URL}/api/analysis/tick")
@@ -110,7 +120,7 @@ jobs:
           head -c 800 /tmp/analysis.json || true
           echo
           if [ "${code}" = "401" ] || [ "${code}" = "403" ]; then
-            echo "::error::Private gate blocked analysis keepalive (HTTP ${code}). Use x-cursor-app-token only; enable Allow API keys opening apps, or set Public."
+            echo "::error::Analysis keepalive blocked (HTTP ${code}). Set CURSOR_API_KEY for the private gate and/or ENMYAKU_KEEPALIVE_TOKEN for app auth."
             exit 1
           fi
           if grep -qiE '<!doctype|sign_in_required|<html' /tmp/analysis.json; then
@@ -129,8 +139,8 @@ jobs:
           APP_URL: https://enmyaku.apps.grok.bot
         run: |
           set -euo pipefail
-          RAW="${ENMYAKU_KEEPALIVE_TOKEN:-${CURSOR_API_KEY:-}}"
-          TOKEN="$(printf '%s' "${RAW}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          GATE="$(printf '%s' "${CURSOR_API_KEY:-}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          ADMIN="$(printf '%s' "${ENMYAKU_KEEPALIVE_TOKEN:-}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 
           curl_args=(
             -sS
@@ -141,8 +151,11 @@ jobs:
             -H "Accept: application/json"
             --max-time 60
           )
-          if [ -n "${TOKEN}" ]; then
-            curl_args+=(-H "x-cursor-app-token: ${TOKEN}")
+          if [ -n "${GATE}" ]; then
+            curl_args+=(-H "x-cursor-app-token: ${GATE}")
+          fi
+          if [ -n "${ADMIN}" ]; then
+            curl_args+=(-H "x-enmyaku-admin-token: ${ADMIN}")
           fi
 
           # ~7 × 30s ≈ 3.5 min — bridges GitHub's 5-min schedule floor so

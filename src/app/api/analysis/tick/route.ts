@@ -10,7 +10,7 @@ import {
   startAnalysisScheduler,
   tickAnalysis,
 } from "@/lib/analysis/scheduler";
-import { requireAdminToken } from "@/lib/server/auth";
+import { requirePrivilegedAccess } from "@/lib/server/auth";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -21,7 +21,7 @@ export const maxDuration = 60;
  * Body (optional): { force?: boolean, includeWeb?: boolean }
  */
 export async function POST(req: Request) {
-  const auth = requireAdminToken(req);
+  const auth = await requirePrivilegedAccess(req);
   if (!auth.ok) {
     return NextResponse.json(
       { error: "admin authorization required", reason: auth.reason },
