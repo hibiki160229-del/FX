@@ -1371,6 +1371,34 @@ export function youtubeCandidates(): RuleCandidate[] {
     ),
   );
 
+  // —— Pass75 ma_bounce + RSI9 micro + FB/BB near-miss + P74 leftovers (2026-12-06) ——
+  out.push(
+    yt(
+      "bb_touch",
+      { period: 22, mult: 2.5 },
+      "web:BB-near",
+      "BB22×2.5 → PROMOTE 4h Pass75 ret-beats BB10×2 wr71.4% ret+0.96% n=21",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 4, oversold: 30, overbought: 70 },
+      "web:RSI-short",
+      "RSI4 30/70 — Pass75 1h score-hint vs RSI8 but ret regresses again; kept RSI8",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 10, oversold: 26, overbought: 74 },
+      "web:RSI9-micro",
+      "RSI10 26/74 — Pass75 5m near-miss (scoreΔ+0.023 < 0.025, ret↓)",
+    ),
+    yt(
+      "ma_bounce",
+      { period: 20, kind: "sma" },
+      "web:ma-bounce",
+      "MA bounce enable hunt — Pass75 no preferN WR≥55% new TF enable",
+    ),
+  );
+
   return dedupe(out);
 }
 
