@@ -1,10 +1,9 @@
 import { buildEntryAlerts } from "@/lib/alerts";
 import { ENTRY_ALERT_COOLDOWN_MS } from "@/lib/alerts";
 import {
-  autoEnterFromAlert,
   tickPaperManagement,
+  type SignalFrozenFill,
 } from "@/lib/paper/auto-entry";
-import { isUsableMark } from "@/lib/paper/zones";
 import {
   collectMultiTfHints,
   type MultiTfBars,
@@ -24,8 +23,8 @@ import { saveWatchStatus } from "./watch-status";
 export const SIGNAL_WATCH_MS = 60_000;
 
 /**
- * Denser open MTM / TP-SL tick — floating シグナル仮損益 + 建玉含み損益
- * refresh without waiting for the full signal scan.
+ * Denser open MTM / TP-SL tick — floating シグナル仮損益 refresh without
+ * waiting for the full signal scan.
  */
 export const FLOATING_PNL_WATCH_MS = 15_000;
 
@@ -73,17 +72,17 @@ function recentSideAnnounced(
   );
 }
 
-async function pushClosedFills(
-  closed: { id: string; reason: "tp" | "sl"; pnl: number }[],
+async function pushSignalFreezes(
+  frozen: SignalFrozenFill[],
 ): Promise<number> {
   let pushed = 0;
-  for (const c of closed) {
+  for (const c of frozen) {
     const label = c.reason === "tp" ? "利確" : "損切";
     const result = await sendPushToAll({
-      title: `マネーゲーム — ${label}（仮想）`,
-      body: `${formatYen(c.pnl)} · 固定仮損益へ反映`,
+      title: `マネーゲーム — ${label}（シグナル）`,
+      body: `${formatYen(c.pnl)} · ${c.title} · 固定仮損益へ反映`,
       url: "/#fixed-pnl",
-      tag: `close:${c.id}:${c.reason}`,
+      tag: `freeze:${c.noticeId}:${c.reason}`,
     });
     pushed += result.sent;
   }
@@ -119,20 +118,20 @@ async function persistWatchHeartbeat(
 }
 
 /**
- * Lightweight always-on path: live mid → TP/SL + floating/fixed PnL (+ close push).
+ * Lightweight always-on path: live mid → notice TP/SL fixed + floating PnL.
  * Used by densified keepalive while the process is warm after a full scan.
  */
 export async function tickFloatingPnl(): Promise<SignalTickResult> {
   const managed = await tickPaperManagement();
-  const closePushed = await pushClosedFills(managed.closed);
+  const freezePushed = await pushSignalFreezes(managed.signalFrozen);
   const result: SignalTickResult = {
     fired: 0,
-    pushed: closePushed,
+    pushed: freezePushed,
     paperOpened: 0,
-    paperClosed: managed.closed.length,
+    paperClosed: managed.signalFrozen.length,
     fixedUpserted: managed.fixedUpserted,
     floatingSignals: managed.floating?.signals.length ?? 0,
-    floatingPositions: managed.floating?.positions.length ?? 0,
+    floatingPositions: 0,
     mark: managed.mark,
     intervals: [],
     mtmOnly: true,
@@ -145,7 +144,6 @@ export async function tickSignalWatch(): Promise<SignalTickResult> {
   const { series, hints } = await collectMultiTfHints();
   let fired = 0;
   let pushed = 0;
-  let paperOpened = 0;
 
   // Durable guards — in-memory cooldown alone is wiped on every cold wake
   // (Cursor idle sleep → keepalive), which would re-push and rewrite receivedAt.
@@ -182,7 +180,7 @@ export async function tickSignalWatch(): Promise<SignalTickResult> {
         markAnnouncedServer(alertKey);
         markAnnouncedServer(sideKey);
 
-        // Entry moment with app closed: durable notice + paper fill + push.
+        // Entry moment with app closed: durable notice + push (no paper fill).
         await prependServerNotice(alert);
         knownIds.add(alert.id);
         existingNotices.unshift({
@@ -201,11 +199,6 @@ export async function tickSignalWatch(): Promise<SignalTickResult> {
         });
         fired += 1;
 
-        const fill = await autoEnterFromAlert(alert, {
-          price: isUsableMark(mark) ? mark : alert.entryPrice,
-        });
-        if (fill.opened) paperOpened += 1;
-
         const result = await sendPushToAll({
           title: `マネーゲーム — ${alert.labelJa}エントリー（${interval}）`,
           body: `入 ${alert.entryPrice.toFixed(3)} / 利確 ${alert.takeProfit.toFixed(3)} / 損切 ${alert.stopLoss.toFixed(3)}（${alert.rewardR}R）`,
@@ -217,18 +210,18 @@ export async function tickSignalWatch(): Promise<SignalTickResult> {
     }
   }
 
-  // Always manage open paper (TP/SL + floating/fixed PnL) even on quiet ticks.
+  // Notice-side floating/fixed PnL (+ TP/SL freeze push) even on quiet ticks.
   const managed = await tickPaperManagement();
-  pushed += await pushClosedFills(managed.closed);
+  pushed += await pushSignalFreezes(managed.signalFrozen);
 
   const result: SignalTickResult = {
     fired,
     pushed,
-    paperOpened,
-    paperClosed: managed.closed.length,
+    paperOpened: 0,
+    paperClosed: managed.signalFrozen.length,
     fixedUpserted: managed.fixedUpserted,
     floatingSignals: managed.floating?.signals.length ?? 0,
-    floatingPositions: managed.floating?.positions.length ?? 0,
+    floatingPositions: 0,
     mark: managed.mark,
     intervals: series.map((s) => s.interval),
   };

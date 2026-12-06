@@ -58,7 +58,7 @@ export default async function Home() {
 
       <footer className="footer">
         <p>
-          マネーゲーム — 学習・検証用のペーパー取引。リアルマネー・ブローカー自動発注は対象外。価格は
+          マネーゲーム — 学習・検証用のシグナル／仮損益。リアルマネー・ブローカー自動発注は対象外。価格は
           Yahoo 準リアルタイム、足は Twelve Data（キー時）／Yahoo。
         </p>
       </footer>

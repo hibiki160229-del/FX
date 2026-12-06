@@ -3,7 +3,6 @@ import {
   clientKeyFromRequest,
   takeRateLimit,
 } from "@/lib/analysis/rate-limit";
-import { autoEnterFromAlert } from "@/lib/paper/auto-entry";
 import {
   hasServerNotice,
   prependServerNotice,
@@ -201,7 +200,6 @@ export async function POST(req: Request) {
     const already = await hasServerNotice(alert.id);
     if (!already) {
       await prependServerNotice(alert);
-      const fill = await autoEnterFromAlert(alert);
       const push = await sendPushToAll({
         title: `マネーゲーム — ${alert.labelJa}エントリー`,
         body: `入 ${alert.entryPrice.toFixed(3)} / 利確 ${alert.takeProfit.toFixed(3)} / 損切 ${alert.stopLoss.toFixed(3)}（${alert.rewardR}R）`,
@@ -211,20 +209,16 @@ export async function POST(req: Request) {
       return NextResponse.json({
         ok: true,
         added: true,
-        paperOpened: fill.opened,
-        paper: fill.paper,
+        paperOpened: false,
         pushed: push.sent,
         pushFailed: push.failed,
       });
     }
 
-    // Notice already stored — still ensure a durable paper fill exists.
-    const fill = await autoEnterFromAlert(alert);
     return NextResponse.json({
       ok: true,
       added: false,
-      paperOpened: fill.opened,
-      paper: fill.paper,
+      paperOpened: false,
       pushed: 0,
     });
   } catch {

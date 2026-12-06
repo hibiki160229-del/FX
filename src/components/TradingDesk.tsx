@@ -9,9 +9,7 @@ import {
   FixedPnlPanel,
   type FixedPnlRemoteRow,
 } from "@/components/FixedPnlPanel";
-import { NoticeFeed, noticeAsAlert } from "@/components/NoticeFeed";
-import { PaperTrading } from "@/components/PaperTrading";
-import { PnlTracker } from "@/components/PnlTracker";
+import { NoticeFeed } from "@/components/NoticeFeed";
 import { PushEnable } from "@/components/PushEnable";
 import { SignalHints } from "@/components/SignalHints";
 import { SignalPnlPanel } from "@/components/SignalPnlPanel";
@@ -30,13 +28,7 @@ import {
   unreadCount,
   type SignalNotice,
 } from "@/lib/notices";
-import {
-  applyTakeProfitStopLoss,
-  openMarket,
-  paperBookSize,
-} from "@/lib/paper/broker";
 import { isUsableMark } from "@/lib/paper/zones";
-import { loadPaperState, savePaperState } from "@/lib/paper/storage";
 import {
   loadFixedPnlLocal,
   mergeFixedPnlRows,
@@ -64,7 +56,7 @@ import {
   latestBias,
   type SignalRuleSet,
 } from "@/lib/signals";
-import type { IndicatorState, PaperState, SignalHint } from "@/lib/types";
+import type { IndicatorState, SignalHint } from "@/lib/types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 const DEFAULT_INDICATORS: IndicatorState = {
@@ -75,7 +67,6 @@ const DEFAULT_INDICATORS: IndicatorState = {
   bb: true,
 };
 
-const DEFAULT_SIGNAL_LOTS = 1;
 
 type Props = {
   initial: OhlcvPayload;
@@ -106,14 +97,6 @@ function ohlcvSourceLabel(source: OhlcvPayload["source"]) {
   return "サンプルデータ";
 }
 
-function yen(n: number) {
-  return new Intl.NumberFormat("ja-JP", {
-    style: "currency",
-    currency: "JPY",
-    maximumFractionDigits: 0,
-  }).format(n);
-}
-
 export function TradingDesk({ initial }: Props) {
   const [payload, setPayload] = useState(initial);
   const [liveQuote, setLiveQuote] = useState<LiveQuote | null>(null);
@@ -121,12 +104,10 @@ export function TradingDesk({ initial }: Props) {
     null,
   );
   const [indicators, setIndicators] = useState<IndicatorState>(DEFAULT_INDICATORS);
-  const [paper, setPaper] = useState<PaperState | null>(null);
   const [ruleSet, setRuleSet] = useState<SignalRuleSet>(DEFAULT_RULE_SET);
   const [loading, setLoading] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [pollError, setPollError] = useState<string | null>(null);
-  const [deskFlash, setDeskFlash] = useState<string | null>(null);
   const [notices, setNotices] = useState<SignalNotice[]>([]);
   const [remoteFixed, setRemoteFixed] = useState<FixedPnlRemoteRow[]>([]);
   const [remoteFloating, setRemoteFloating] = useState<FloatingPnlState | null>(
@@ -139,13 +120,10 @@ export function TradingDesk({ initial }: Props) {
   const [multiTfHints, setMultiTfHints] = useState<SignalHint[]>([]);
   const [multiTfAlerts, setMultiTfAlerts] = useState<EntryAlert[]>([]);
   const inFlight = useRef(false);
-  const autoCloseKey = useRef("");
   const uploadedLocalNotices = useRef(false);
-  const uploadedLocalPaper = useRef(false);
   const uploadedLocalFixed = useRef(false);
 
   useEffect(() => {
-    setPaper(loadPaperState());
     setRuleSet(loadSignalRuleSet());
     setNotices(loadNotices());
     // Seed 固定仮損益 from device cache before server round-trip so a wiped
@@ -156,32 +134,7 @@ export function TradingDesk({ initial }: Props) {
     }
   }, []);
 
-  const adoptServerPaper = useCallback((remote: PaperState | null | undefined) => {
-    if (!remote) return;
-    setPaper((prev) => {
-      const local = prev ?? loadPaperState();
-      const localSize = paperBookSize(local);
-      const remoteSize = paperBookSize(remote);
-      // Empty local shell must never block a richer durable book.
-      if (localSize === 0 && remoteSize > 0) {
-        savePaperState(remote);
-        return remote;
-      }
-      // Keep local history when remote is empty/sparse after a wipe.
-      if (remoteSize === 0 && localSize > 0) return local;
-      if (remote.updatedAt < local.updatedAt) return local;
-      if (remote.updatedAt === local.updatedAt && remoteSize < localSize) {
-        return local;
-      }
-      if (remote.updatedAt > local.updatedAt && remoteSize < localSize) {
-        return local;
-      }
-      savePaperState(remote);
-      return remote;
-    });
-  }, []);
-
-  // Pull server お知らせ + fixed PnL + paper (cross-device; localStorage is per-browser).
+  // Pull server お知らせ + fixed/floating PnL (cross-device; localStorage is per-browser).
   // Also push this device's local feed once so phone can catch up after deploy.
   useEffect(() => {
     let cancelled = false;
@@ -250,28 +203,6 @@ export function TradingDesk({ initial }: Props) {
       if (result.ok) uploadedLocalFixed.current = true;
     };
 
-    const uploadLocalPaperOnce = async (remote: PaperState | undefined) => {
-      if (uploadedLocalPaper.current) return;
-      const local = loadPaperState();
-      const localSize = paperBookSize(local);
-      if (localSize === 0) {
-        uploadedLocalPaper.current = true;
-        return;
-      }
-      const remoteSize = remote ? paperBookSize(remote) : 0;
-      // Catch up after wipe: local richer, or remote empty.
-      if (remoteSize >= localSize && remote && remote.updatedAt >= local.updatedAt) {
-        uploadedLocalPaper.current = true;
-        return;
-      }
-      const result = await fetchApiJson<{ paper?: PaperState }>("/api/paper", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ paper: local }),
-      });
-      if (result.ok) uploadedLocalPaper.current = true;
-    };
-
     const sync = async () => {
       const localNotices = loadNotices();
       const localFixed = loadFixedPnlLocal();
@@ -281,7 +212,6 @@ export function TradingDesk({ initial }: Props) {
       const result = await fetchApiJson<{
         notices: SignalNotice[];
         fixedPnl?: FixedPnlRemoteRow[];
-        paper?: PaperState;
         floatingPnl?: FloatingPnlState | null;
         serverMark?: number | null;
         serverMarkAt?: number | null;
@@ -330,9 +260,6 @@ export function TradingDesk({ initial }: Props) {
           positions: [],
         });
       }
-      await uploadLocalPaperOnce(result.data.paper);
-      if (cancelled) return;
-      adoptServerPaper(result.data.paper);
     };
 
     void sync();
@@ -348,7 +275,7 @@ export function TradingDesk({ initial }: Props) {
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("focus", onVis);
     };
-  }, [adoptServerPaper]);
+  }, []);
 
   // Surface desk-core + HOLD packs on 5m/15m/30m/1h (floors unchanged).
   useEffect(() => {
@@ -458,119 +385,18 @@ export function TradingDesk({ initial }: Props) {
   const updatedAt = liveQuote?.time ?? payload.asOf;
   const intervalJa = intervalLabelJa(payload.interval);
 
-  const persistPaperRemote = useCallback((next: PaperState) => {
-    void fetchApiJson<{ paper?: PaperState; accepted?: boolean }>(
-      "/api/paper",
-      {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ paper: next }),
-      },
-    ).then((result) => {
-      if (result.ok && result.data.paper) {
-        adoptServerPaper(result.data.paper);
-      }
+  const pushNotice = useCallback((alert: EntryAlert) => {
+    setNotices((prev) => {
+      const { items, added } = prependNotice(prev, alert);
+      return added ? items : prev;
     });
-  }, [adoptServerPaper]);
-
-  const commitPaper = useCallback(
-    (next: PaperState, message?: string) => {
-      savePaperState(next);
-      setPaper(next);
-      persistPaperRemote(next);
-      if (message) {
-        setDeskFlash(message);
-        window.setTimeout(() => setDeskFlash(null), 2800);
-      }
-    },
-    [persistPaperRemote],
-  );
-
-  // Auto TP/SL only against a live quote mid — never the SSR/OHLCV last
-  // close alone (WEB refresh can be past TP/SL while the true mid is not).
-  // Server watcher also closes while the tab is gone; this keeps the open desk snappy.
-  useEffect(() => {
-    if (!paper || liveMid == null || paper.positions.length === 0) return;
-    const { state: next, closed } = applyTakeProfitStopLoss(paper, liveMid);
-    if (closed.length === 0) return;
-    const key = closed.map((c) => `${c.id}:${c.reason}`).join("|");
-    if (key === autoCloseKey.current) return;
-    autoCloseKey.current = key;
-    const msg = closed
-      .map((c) =>
-        c.reason === "tp"
-          ? `利確自動決済 ${yen(c.pnl)}`
-          : `損切自動決済 ${yen(c.pnl)}`,
-      )
-      .join(" · ");
-    commitPaper(next, msg);
-  }, [paper, liveMid, commitPaper]);
-
-  const tradeFromAlert = useCallback(
-    (alert: EntryAlert) => {
-      if (!paper || !Number.isFinite(mark) || mark <= 0) return;
-      if (paper.positions.some((p) => p.sourceAlertId === alert.id)) {
-        setDeskFlash("このシグナルは既に自動ペーパー発注済みです");
-        window.setTimeout(() => setDeskFlash(null), 2200);
-        return;
-      }
-      const side = alert.side === "long" ? "buy" : "sell";
-      const next = openMarket(paper, side, DEFAULT_SIGNAL_LOTS, mark, {
-        takeProfit: alert.takeProfit,
-        stopLoss: alert.stopLoss,
-        note: `シグナル・${alert.title}`,
-        sourceAlertId: alert.id,
-      });
-      if (next === paper) {
-        setDeskFlash("注文を受け付けられませんでした（レートまたはロットを確認）");
-        window.setTimeout(() => setDeskFlash(null), 2200);
-        return;
-      }
-      commitPaper(
-        next,
-        `${alert.labelJa}ペーパー発注 ${DEFAULT_SIGNAL_LOTS} lot @ ${mark.toFixed(3)}（TP ${alert.takeProfit.toFixed(3)} / SL ${alert.stopLoss.toFixed(3)}）`,
-      );
-      const el = document.getElementById("paper-trading");
-      el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    },
-    [paper, mark, commitPaper],
-  );
-
-  const pushNotice = useCallback(
-    (alert: EntryAlert) => {
-      setNotices((prev) => {
-        const { items, added } = prependNotice(prev, alert);
-        return added ? items : prev;
-      });
-      // Fan-out: durable notice + auto paper fill + Web Push
-      void fetchApiJson<{
-        paper?: PaperState;
-        paperOpened?: boolean;
-      }>("/api/signals/notice", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ alert }),
-      }).then((result) => {
-        if (result.ok && result.data.paper) {
-          adoptServerPaper(result.data.paper);
-          if (result.data.paperOpened) {
-            setDeskFlash(
-              `${alert.labelJa}を自動ペーパー発注しました（タブを閉じても記録されます）`,
-            );
-            window.setTimeout(() => setDeskFlash(null), 3200);
-          }
-        }
-      });
-    },
-    [adoptServerPaper],
-  );
-
-  const tradeFromNotice = useCallback(
-    (notice: SignalNotice) => {
-      tradeFromAlert(noticeAsAlert(notice));
-    },
-    [tradeFromAlert],
-  );
+    // Fan-out: durable notice + Web Push (no paper fill)
+    void fetchApiJson<{ ok?: boolean }>("/api/signals/notice", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ alert }),
+    });
+  }, []);
 
   // Badge / feed use 11/30 Tokyo+ only; raw `notices` stays for merge/storage.
   const feedNotices = useMemo(
@@ -794,9 +620,6 @@ export function TradingDesk({ initial }: Props) {
               {bias.side === "long" ? "買い優勢" : "売り優勢"}
             </span>
           )}
-          <a className="desk__notice-link" href="#pnl-tracker">
-            損益
-          </a>
           <a className="desk__notice-link" href="#notices">
             お知らせ
             {noticeUnread > 0 ? (
@@ -826,23 +649,12 @@ export function TradingDesk({ initial }: Props) {
         </p>
       )}
 
-      {deskFlash && (
-        <p className="desk__flash" role="status">
-          {deskFlash}
-        </p>
-      )}
-
-      <EntryAlerts
-        alerts={entryAlerts}
-        onTrade={tradeFromAlert}
-        onAnnounce={pushNotice}
-      />
+      <EntryAlerts alerts={entryAlerts} onAnnounce={pushNotice} />
 
       {/*
         Always mount お知らせ → シグナル仮損益 → 固定仮損益 as one visible
         stack (empty states stay on screen; never hide when the 11/30+ filter
-        is empty). On phone this must sit directly under いまのシグナル —
-        chart + paper previously pushed the pair ~1.5–2 viewports down.
+        is empty). On phone this must sit directly under いまのシグナル.
       */}
       <div className="desk__notices-stack">
         <NoticeFeed
@@ -851,7 +663,6 @@ export function TradingDesk({ initial }: Props) {
           syncState={noticeSync}
           onMarkAllRead={() => setNotices(markAllNoticesRead(notices))}
           onClear={() => setNotices(clearNotices())}
-          onTrade={tradeFromNotice}
         />
 
         <SignalPnlPanel
@@ -864,7 +675,6 @@ export function TradingDesk({ initial }: Props) {
         <FixedPnlPanel
           mark={mark}
           notices={notices}
-          paper={paper}
           remoteFixed={remoteFixed}
         />
       </div>
@@ -877,29 +687,6 @@ export function TradingDesk({ initial }: Props) {
           <CandlestickChart bars={chartBars} indicators={indicators} />
         </div>
       </div>
-
-      <section className="desk__panel desk__panel--primary">
-        <h2>ペーパー取引</h2>
-        {paper ? (
-          <PaperTrading
-            state={paper}
-            mark={mark}
-            bars={liveBars}
-            onChange={(next) => {
-              commitPaper(next);
-            }}
-          />
-        ) : (
-          <p className="paper__empty">口座を準備中…</p>
-        )}
-      </section>
-
-      <PnlTracker
-        mark={mark}
-        paper={paper}
-        markSource={markSource}
-        remoteFloating={remoteFloating}
-      />
 
       <PushEnable watcherAt={watcherAt} />
 

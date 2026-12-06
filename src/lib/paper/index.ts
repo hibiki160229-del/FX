@@ -19,6 +19,7 @@ export {
   tickPaperManagement,
   type AutoEnterResult,
   type ManagePaperResult,
+  type SignalFrozenFill,
 } from "./auto-entry";
 export {
   loadServerPaper,
