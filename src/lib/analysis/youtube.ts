@@ -1010,5 +1010,40 @@ export function youtubeCandidates(): RuleCandidate[] {
     ),
   );
 
+  // —— Pass63 BabyPips / BacktestingMax / DRAWUP (2026-12-06) ——
+  out.push(
+    yt(
+      "false_break",
+      { lookback: 13 },
+      "web:Investopedia",
+      "FB LB13 → PROMOTE 1m Pass63 wr66.4% ret+0.06% n=418",
+    ),
+    yt(
+      "false_break",
+      { lookback: 20 },
+      "web:BabyPips",
+      "FB LB20 → PROMOTE 4h Pass63 score-beats LB28 wr74.5% ret+0.56% n=47",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 2, oversold: 30, overbought: 70 },
+      "web:DRAWUP",
+      "RSI2 30/70 4h PASS but skipped (fragile / low score vs desk)",
+    ),
+    yt(
+      "bb_touch",
+      { period: 20, mult: 2 },
+      "web:BabyPips",
+      "BB20×2 classic — Pass63 NEW★ 30m but BB×2.5 desk kept (higher score)",
+    ),
+    yt(
+      "swing_break",
+      { lookback: 100 },
+      "web:BacktestingMax",
+      "S/R swing LB100 — Pass63 floors fail / inferior vs FB desk",
+    ),
+  );
+
   return dedupe(out);
 }
+

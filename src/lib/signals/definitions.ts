@@ -260,7 +260,7 @@ function overlayRuleSet(
  * Per-interval packs — floors unchanged (WR≥50%, ret>0, n≥4, MDD≤25%; prefer n≥20).
  * H1 desk stays DEFAULT_RULE_SET. Short TFs run desk core where floors pass,
  * plus TF-scoped HOLD extras (consol / alt FB / squeeze) — not H1 desk replace.
- * BT: Yahoo Pass62 2026-12-06 (Investopedia S/R + IG; demote weak WR/ret; TD 401 → Yahoo).
+ * BT: Yahoo Pass63 2026-12-06 (BabyPips / BacktestingMax / DRAWUP + P62 leftovers).
  */
 export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
   "1h": overlayRuleSet(DEFAULT_RULE_SET, {
@@ -279,14 +279,14 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
       params: { period: 14, oversold: 35, overbought: 65 },
     },
   }),
-  // 1m: RSI7 + BB×1 + Inv consol 9/1.5 (Pass62); IG RSI14 mid rejected (ret WEAK)
+  // 1m: RSI7 + BB×1 + consol 9/1.5 + FB13 (Pass63); IG RSI14 mid rejected (ret WEAK)
   "1m": overlayRuleSet(DEFAULT_RULE_SET, {
     rsi_reversal: {
       enabled: true,
       params: { period: 7, oversold: 30, overbought: 70 },
     },
     bb_touch: { enabled: true, params: { period: 20, mult: 1 } },
-    false_break: { enabled: false, params: { lookback: 50 } },
+    false_break: { enabled: true, params: { lookback: 13 } },
     consol_break: {
       enabled: true,
       params: { window: 9, maxRangeAtr: 1.5, atrPeriod: 14 },
@@ -355,10 +355,10 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 4h: BB×1.5 + FB LB28 (Pass62 Investopedia failed-break ret-beats LB18)
+  // 4h: BB×1.5 + FB LB20 (Pass63 BabyPips score-beats LB28); RSI2 skipped
   "4h": overlayRuleSet(DEFAULT_RULE_SET, {
     bb_touch: { enabled: true, params: { period: 20, mult: 1.5 } },
-    false_break: { enabled: true, params: { lookback: 28 } },
+    false_break: { enabled: true, params: { lookback: 20 } },
     swing_break: { enabled: false },
     inside_bar_break: { enabled: false },
     rsi_reversal: { enabled: false },
