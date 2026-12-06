@@ -856,5 +856,45 @@ export function youtubeCandidates(): RuleCandidate[] {
     ),
   );
 
+  // —— Pass59 always-on demote/learn (2026-12-06) ——
+  out.push(
+    yt(
+      "rsi_reversal",
+      { period: 7, oversold: 30, overbought: 70 },
+      "クロユキFX",
+      "RSI7 30/70 → PROMOTE 1m Pass59 (replace RSI14 ret≈0)",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 7, oversold: 20, overbought: 80 },
+      "クロユキFX",
+      "RSI7 20/80 → PROMOTE 5m Pass59",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 14, oversold: 40, overbought: 60 },
+      "web:IG",
+      "RSI14 40/60 shallow → PROMOTE 30m Pass59",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 12, oversold: 23, overbought: 77 },
+      "web:study",
+      "RSI12 23/77 USDJPY paper (KEEP候補; H1 n=15)",
+    ),
+    yt(
+      "false_break",
+      { lookback: 40 },
+      "FX王子",
+      "FB LB40 → PROMOTE 15m Pass59",
+    ),
+    yt(
+      "bb_touch",
+      { period: 20, mult: 1.2 },
+      "オリーch",
+      "BB×1.2 short-TF PASS; desk BB params kept where higher score",
+    ),
+  );
+
   return dedupe(out);
 }
