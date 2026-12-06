@@ -1044,6 +1044,41 @@ export function youtubeCandidates(): RuleCandidate[] {
     ),
   );
 
+  // —— Pass64 Formiq MACD/BB + OpoFinance (2026-12-06) ——
+  out.push(
+    yt(
+      "bb_touch",
+      { period: 30, mult: 2.5 },
+      "web:Formiq",
+      "BB30×2.5 → PROMOTE 1h Pass64 ret-beats BB21×2.5 wr70.3% ret+0.44% n=64",
+    ),
+    yt(
+      "bb_touch",
+      { period: 10, mult: 2 },
+      "web:Formiq",
+      "BB10×2 → PROMOTE 4h Pass64 ret-beats BB20×1.5 wr70% ret+0.69% n=60",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 14, oversold: 40, overbought: 60 },
+      "web:Formiq",
+      "RSI14 40/60 → PROMOTE 4h Pass64 wr77.8% ret+1.00% n=27",
+    ),
+    yt(
+      "macd_hist_flip",
+      { fast: 12, slow: 26, signal: 9 },
+      "web:Formiq",
+      "MACD 12/26/9 classic — Pass64 floors fail / inferior vs desk",
+    ),
+    yt(
+      "ema_cross",
+      { fast: 5, slow: 10 },
+      "web:OpoFinance",
+      "EMA5/10 scalp — Pass64 floors fail on short TFs",
+    ),
+  );
+
   return dedupe(out);
 }
+
 

@@ -260,12 +260,12 @@ function overlayRuleSet(
  * Per-interval packs — floors unchanged (WR≥50%, ret>0, n≥4, MDD≤25%; prefer n≥20).
  * H1 desk stays DEFAULT_RULE_SET. Short TFs run desk core where floors pass,
  * plus TF-scoped HOLD extras (consol / alt FB / squeeze) — not H1 desk replace.
- * BT: Yahoo Pass63 2026-12-06 (BabyPips / BacktestingMax / DRAWUP + P62 leftovers).
+ * BT: Yahoo Pass64 2026-12-06 (Formiq MACD/BB + OpoFinance EMA + P63 leftovers).
  */
 export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
   "1h": overlayRuleSet(DEFAULT_RULE_SET, {
-    // Pass60: BB20×2.5 ret~0.04% WEAK → gaitame BB21×2.5 ret+0.23%
-    bb_touch: { enabled: true, params: { period: 21, mult: 2.5 } },
+    // Pass64: Formiq BB30×2.5 ret-beats gaitame BB21×2.5
+    bb_touch: { enabled: true, params: { period: 30, mult: 2.5 } },
     // Pass62: IG RSI14 35/65 mid score-beats desk RSI14 30/70
     rsi_reversal: {
       enabled: true,
@@ -273,7 +273,7 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     },
   }),
   "60m": overlayRuleSet(DEFAULT_RULE_SET, {
-    bb_touch: { enabled: true, params: { period: 21, mult: 2.5 } },
+    bb_touch: { enabled: true, params: { period: 30, mult: 2.5 } },
     rsi_reversal: {
       enabled: true,
       params: { period: 14, oversold: 35, overbought: 65 },
@@ -355,13 +355,16 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 4h: BB×1.5 + FB LB20 (Pass63 BabyPips score-beats LB28); RSI2 skipped
+  // 4h: Formiq BB10×2 + RSI14 40/60 (Pass64) + FB LB20 (Pass63)
   "4h": overlayRuleSet(DEFAULT_RULE_SET, {
-    bb_touch: { enabled: true, params: { period: 20, mult: 1.5 } },
+    bb_touch: { enabled: true, params: { period: 10, mult: 2 } },
     false_break: { enabled: true, params: { lookback: 20 } },
     swing_break: { enabled: false },
     inside_bar_break: { enabled: false },
-    rsi_reversal: { enabled: false },
+    rsi_reversal: {
+      enabled: true,
+      params: { period: 14, oversold: 40, overbought: 60 },
+    },
     ma_cross: { enabled: false },
     consol_break: { enabled: false },
     bb_squeeze_break: { enabled: false },
