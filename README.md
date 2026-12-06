@@ -117,7 +117,7 @@ curl -H "x-cursor-app-token: $CURSOR_API_KEY" \
   https://enmyaku.apps.grok.bot/api/signals/tick
 ```
 
-Privileged routes (`/api/analyze`, `/api/analysis/tick`, `/api/signals/tick`, `/api/signals/notice`) require a dedicated `ENMYAKU_ADMIN_TOKEN` / `ENMYAKU_KEEPALIVE_TOKEN` / `ANALYSIS_ADMIN_TOKEN`, **or** a verified Cursor identity (signed-in private/team viewer or admitted API-key caller). They fail closed when neither is present. `CURSOR_API_KEY` opens the private-app gate only — it is not accepted as the app admin secret.
+Privileged routes (`/api/analyze`, `/api/analysis/tick`, `/api/signals/tick`, `/api/signals/notice`) **always** require a dedicated `ENMYAKU_ADMIN_TOKEN` / `ENMYAKU_KEEPALIVE_TOKEN` / `ANALYSIS_ADMIN_TOKEN` on the request (`x-enmyaku-admin-token`). Cursor identity alone is not enough. They fail closed when no dedicated secret is configured or the header is missing/wrong. `CURSOR_API_KEY` opens the private-app gate only (`x-cursor-app-token`) — it is not accepted as the app admin secret.
 
 ### セットアップ（推奨・キー不要）
 
