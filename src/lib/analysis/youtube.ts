@@ -1399,6 +1399,34 @@ export function youtubeCandidates(): RuleCandidate[] {
     ),
   );
 
+  // —— Pass76 4h BB fine + RSI asym + inside hunt + P75 leftovers (2026-12-06) ——
+  out.push(
+    yt(
+      "rsi_reversal",
+      { period: 9, oversold: 25, overbought: 78 },
+      "web:RSI-asym",
+      "RSI9 25/78 → PROMOTE 5m Pass76 score-beats RSI8 25/75 wr80.0% score0.910 n=50",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 4, oversold: 30, overbought: 70 },
+      "web:RSI-short",
+      "RSI4 30/70 — Pass76 1h score-hint vs RSI8 but ret regresses; kept RSI8",
+    ),
+    yt(
+      "bb_touch",
+      { period: 21, mult: 2.5 },
+      "web:BB-4h-fine",
+      "4h BB fine around 22×2.5 — Pass76 no neighbor beat; kept BB22×2.5",
+    ),
+    yt(
+      "inside_bar_break",
+      { maPeriod: 10, maKind: "sma" },
+      "web:inside-hunt",
+      "Inside-bar enable hunt — Pass76 no preferN WR≥55% new TF enable",
+    ),
+  );
+
   return dedupe(out);
 }
 
