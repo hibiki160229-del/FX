@@ -260,23 +260,23 @@ function overlayRuleSet(
  * Per-interval packs — floors unchanged (WR≥50%, ret>0, n≥4, MDD≤25%; prefer n≥20).
  * H1 desk stays DEFAULT_RULE_SET. Short TFs run desk core where floors pass,
  * plus TF-scoped HOLD extras (consol / alt FB / squeeze) — not H1 desk replace.
- * BT: Yahoo Pass76 2026-12-06 (4h BB fine + RSI asym + inside hunt + P75 leftovers).
+ * BT: Yahoo Pass77 2026-12-06 (RSI9 fine + squeeze/swing hunt + FB near + P76 leftovers).
  */
 export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
   "1h": overlayRuleSet(DEFAULT_RULE_SET, {
     // Pass64: Formiq BB30×2.5 ret-beats gaitame BB21×2.5
     bb_touch: { enabled: true, params: { period: 30, mult: 2.5 } },
-    // Pass73: RSI8 20/80 ret-beats RSI4 30/70 (score↓ but ret↑)
+    // Pass77: RSI9 25/79 score-beats RSI8 20/80 (ret also slight↑)
     rsi_reversal: {
       enabled: true,
-      params: { period: 8, oversold: 20, overbought: 80 },
+      params: { period: 9, oversold: 25, overbought: 79 },
     },
   }),
   "60m": overlayRuleSet(DEFAULT_RULE_SET, {
     bb_touch: { enabled: true, params: { period: 30, mult: 2.5 } },
     rsi_reversal: {
       enabled: true,
-      params: { period: 8, oversold: 20, overbought: 80 },
+      params: { period: 9, oversold: 25, overbought: 79 },
     },
   }),
   // 1m: RSI7 + BB10×1.5 (Pass69 ret-beat) + consol 9/1.5 + FB13
@@ -298,11 +298,11 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 5m: RSI9 25/78 (Pass76 score-beats RSI8 25/75) + BB21×2 + FB49
+  // 5m: RSI9 26/77 (Pass77 ret-beats RSI9 25/78) + BB21×2 + FB49
   "5m": overlayRuleSet(DEFAULT_RULE_SET, {
     rsi_reversal: {
       enabled: true,
-      params: { period: 9, oversold: 25, overbought: 78 },
+      params: { period: 9, oversold: 26, overbought: 77 },
     },
     bb_touch: { enabled: true, params: { period: 21, mult: 2 } },
     false_break: { enabled: true, params: { lookback: 49 } },
