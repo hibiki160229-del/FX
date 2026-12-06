@@ -260,12 +260,17 @@ function overlayRuleSet(
  * Per-interval packs — floors unchanged (WR≥50%, ret>0, n≥4, MDD≤25%; prefer n≥20).
  * H1 desk stays DEFAULT_RULE_SET. Short TFs run desk core where floors pass,
  * plus TF-scoped HOLD extras (consol / alt FB / squeeze) — not H1 desk replace.
- * BT: Yahoo Pass59 2026-12-06 (always-on demote weak WR/ret; Twelve Data 401 → Yahoo).
+ * BT: Yahoo Pass60 2026-12-06 (gaitame/TradeLIFE learn; demote weak ret; TD 401 → Yahoo).
  */
 export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
-  "1h": DEFAULT_RULE_SET,
-  "60m": DEFAULT_RULE_SET,
-  // 1m: BB×1 + RSI7 30/70 + consol 10/1.5; squeeze WR~53% DEMOTE; RSI14 ret≈0 → RSI7
+  "1h": overlayRuleSet(DEFAULT_RULE_SET, {
+    // Pass60: BB20×2.5 ret~0.04% WEAK → gaitame BB21×2.5 ret+0.23%
+    bb_touch: { enabled: true, params: { period: 21, mult: 2.5 } },
+  }),
+  "60m": overlayRuleSet(DEFAULT_RULE_SET, {
+    bb_touch: { enabled: true, params: { period: 21, mult: 2.5 } },
+  }),
+  // 1m: RSI7 + BB×1; consol ret~0.02% WEAK → OFF
   "1m": overlayRuleSet(DEFAULT_RULE_SET, {
     rsi_reversal: {
       enabled: true,
@@ -274,7 +279,7 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     bb_touch: { enabled: true, params: { period: 20, mult: 1 } },
     false_break: { enabled: false, params: { lookback: 50 } },
     consol_break: {
-      enabled: true,
+      enabled: false,
       params: { window: 10, maxRangeAtr: 1.5, atrPeriod: 14 },
     },
     bb_squeeze_break: {
@@ -284,13 +289,13 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 5m: RSI7 20/80 + BB×1.5 + FB50; consol 6/1.2 WR~53% DEMOTE
+  // 5m: RSI7 20/80 + gaitame BB21×2 + FB50
   "5m": overlayRuleSet(DEFAULT_RULE_SET, {
     rsi_reversal: {
       enabled: true,
       params: { period: 7, oversold: 20, overbought: 80 },
     },
-    bb_touch: { enabled: true, params: { period: 20, mult: 1.5 } },
+    bb_touch: { enabled: true, params: { period: 21, mult: 2 } },
     false_break: { enabled: true, params: { lookback: 50 } },
     consol_break: {
       enabled: false,
@@ -341,10 +346,10 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 4h: 1y H1 agg — BB×1.5 + FB LB16
+  // 4h: BB×1.5 + FB LB18 (Pass60 FX王子 beats LB16 on WR/ret)
   "4h": overlayRuleSet(DEFAULT_RULE_SET, {
     bb_touch: { enabled: true, params: { period: 20, mult: 1.5 } },
-    false_break: { enabled: true, params: { lookback: 16 } },
+    false_break: { enabled: true, params: { lookback: 18 } },
     swing_break: { enabled: false },
     inside_bar_break: { enabled: false },
     rsi_reversal: { enabled: false },

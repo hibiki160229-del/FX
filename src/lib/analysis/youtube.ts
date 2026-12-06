@@ -896,5 +896,45 @@ export function youtubeCandidates(): RuleCandidate[] {
     ),
   );
 
+  // —— Pass60 gaitame / TradeLIFE / YT (2026-12-06) ——
+  out.push(
+    yt(
+      "bb_touch",
+      { period: 21, mult: 2 },
+      "web:gaitame",
+      "GFX default BB21×2 → PROMOTE 5m Pass60",
+    ),
+    yt(
+      "bb_touch",
+      { period: 21, mult: 2.5 },
+      "web:gaitame",
+      "BB21×2.5 → PROMOTE H1 Pass60 (fix weak ret on BB20×2.5)",
+    ),
+    yt(
+      "false_break",
+      { lookback: 18 },
+      "FX王子",
+      "FB LB18 → PROMOTE 4h Pass60",
+    ),
+    yt(
+      "bb_squeeze_break",
+      { period: 21, mult: 2, lookback: 12 },
+      "web:gaitame",
+      "vol-breakout squeeze≈LB12 (Pass60 DROP vs floors on short TF)",
+    ),
+    yt(
+      "ma_cross",
+      { fast: 20, slow: 100 },
+      "web:gaitame",
+      "SMA20/100 GC textbook (Pass60 DROP)",
+    ),
+    yt(
+      "inside_bar_break",
+      { maPeriod: 10, maKind: "sma" },
+      "Rayner Teo",
+      "IB+SMA10 4h ret+1.61% but WR54% — skip promote (weak WR)",
+    ),
+  );
+
   return dedupe(out);
 }
