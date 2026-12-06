@@ -260,7 +260,7 @@ function overlayRuleSet(
  * Per-interval packs — floors unchanged (WR≥50%, ret>0, n≥4, MDD≤25%; prefer n≥20).
  * H1 desk stays DEFAULT_RULE_SET. Short TFs run desk core where floors pass,
  * plus TF-scoped HOLD extras (consol / alt FB / squeeze) — not H1 desk replace.
- * BT: Yahoo Pass65 2026-12-06 (USDJPY carry-trend + Pass64 leftovers).
+ * BT: Yahoo Pass66 2026-12-06 (Donchian/Ichimoku/Keltner + Pass65 leftovers).
  */
 export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
   "1h": overlayRuleSet(DEFAULT_RULE_SET, {
@@ -314,14 +314,14 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 15m: RSI10 30/70 + BB×1 + FB40; consol n=12 fragile DEMOTE
+  // 15m: RSI10 30/70 + BB×1 + FB52 (Pass66 Ichimoku; score/ret beat FB40)
   "15m": overlayRuleSet(DEFAULT_RULE_SET, {
     rsi_reversal: {
       enabled: true,
       params: { period: 10, oversold: 30, overbought: 70 },
     },
     bb_touch: { enabled: true, params: { period: 20, mult: 1 } },
-    false_break: { enabled: true, params: { lookback: 40 } },
+    false_break: { enabled: true, params: { lookback: 52 } },
     consol_break: {
       enabled: false,
       params: { window: 10, maxRangeAtr: 1.5, atrPeriod: 14 },
