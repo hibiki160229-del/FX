@@ -1134,6 +1134,41 @@ export function youtubeCandidates(): RuleCandidate[] {
     ),
   );
 
+  // —— Pass67 W/M double + inside-bar + MACD + P66 leftovers (2026-12-06) ——
+  out.push(
+    yt(
+      "inside_bar_break",
+      { maPeriod: 9, maKind: "ema" },
+      "web:Rayner",
+      "Inside+EMA9 — Pass67 4h floors pass wr54.3% ret+1.60% n=35 but WR<55% weak gate; not promoted",
+    ),
+    yt(
+      "double_bottom_break",
+      {
+        lookback: 48,
+        minSeparation: 6,
+        maxSeparation: 36,
+        troughTolerancePct: 0.0018,
+        necklineBufferAtr: 0.08,
+        atrPeriod: 14,
+      },
+      "web:structure",
+      "Double bottom — Pass67 n=1 all TFs (floor fail); still encoded",
+    ),
+    yt(
+      "macd_hist_flip",
+      { fast: 12, slow: 26, signal: 9 },
+      "web:Formiq",
+      "MACD hist — Pass67 WR≪50% all TFs; rejected",
+    ),
+    yt(
+      "false_break",
+      { lookback: 26 },
+      "web:Ichimoku",
+      "FB LB26 — Pass67 4h score-hint again; ret still below FB32; kept LB32",
+    ),
+  );
+
   return dedupe(out);
 }
 
