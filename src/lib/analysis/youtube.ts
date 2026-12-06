@@ -1315,6 +1315,34 @@ export function youtubeCandidates(): RuleCandidate[] {
     ),
   );
 
+  // —— Pass73 BB+trend + RSI9 family + FB micro + P72 leftovers (2026-12-06) ——
+  out.push(
+    yt(
+      "rsi_reversal",
+      { period: 8, oversold: 20, overbought: 80 },
+      "web:RSI9-family",
+      "RSI8 20/80 → PROMOTE 1h Pass73 ret-beats RSI4 wr71.4% ret+1.04% n=21",
+    ),
+    yt(
+      "bb_touch",
+      { period: 20, mult: 2, trendPeriod: 200 },
+      "web:BB-trend",
+      "BB+trend filter — Pass73 no preferN WR≥55% beat",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 10, oversold: 28, overbought: 72 },
+      "web:RSI9-family",
+      "RSI10 28/72 — Pass73 5m near-miss (score/ret mild; under gates)",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 9, oversold: 25, overbought: 75 },
+      "web:RSI9-family",
+      "RSI9 25/75 — Pass73 5m near-miss again",
+    ),
+  );
+
   return dedupe(out);
 }
 
