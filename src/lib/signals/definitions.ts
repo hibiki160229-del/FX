@@ -260,7 +260,7 @@ function overlayRuleSet(
  * Per-interval packs — floors unchanged (WR≥50%, ret>0, n≥4, MDD≤25%; prefer n≥20).
  * H1 desk stays DEFAULT_RULE_SET. Short TFs run desk core where floors pass,
  * plus TF-scoped HOLD extras (consol / alt FB / squeeze) — not H1 desk replace.
- * BT: Yahoo Pass60 2026-12-06 (gaitame/TradeLIFE learn; demote weak ret; TD 401 → Yahoo).
+ * BT: Yahoo Pass61 2026-12-06 (GO 7STEP learn; demote weak WR/ret; TD 401 → Yahoo).
  */
 export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
   "1h": overlayRuleSet(DEFAULT_RULE_SET, {
@@ -289,11 +289,11 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 5m: RSI7 20/80 + gaitame BB21×2 + FB50
+  // 5m: RSI8 25/75 (Pass61 クロユキ/GO) + gaitame BB21×2 + FB50
   "5m": overlayRuleSet(DEFAULT_RULE_SET, {
     rsi_reversal: {
       enabled: true,
-      params: { period: 7, oversold: 20, overbought: 80 },
+      params: { period: 8, oversold: 25, overbought: 75 },
     },
     bb_touch: { enabled: true, params: { period: 21, mult: 2 } },
     false_break: { enabled: true, params: { lookback: 50 } },
