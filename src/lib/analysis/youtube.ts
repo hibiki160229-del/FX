@@ -786,5 +786,75 @@ export function youtubeCandidates(): RuleCandidate[] {
     ),
   );
 
+  // —— Pass58 resume (2026-12-06): web guides + soft YT leftovers ——
+  out.push(
+    yt(
+      "ema_cross",
+      { fast: 9, slow: 21 },
+      "web:ForexGeek",
+      "USD/JPY scalp EMA9/21（Pass58 DROP vs floors）",
+    ),
+    yt(
+      "ma_bounce",
+      { period: 20, kind: "sma", trendPeriod: 50 },
+      "web:daytrading.com",
+      "USD/JPY MA20 bounce + MA50 filter（Pass58 DROP）",
+    ),
+    yt(
+      "bb_touch",
+      { period: 20, mult: 2 },
+      "web:FXGlory",
+      "BB20×2 textbook；5m/30m PASS → 5m pack uses ×1.5",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 10, oversold: 30, overbought: 70 },
+      "web:Connors/FXGlory",
+      "RSI10 30/70 → PROMOTE 15m pack Pass58",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 9, oversold: 30, overbought: 70 },
+      "クロユキFX",
+      "RSI9 30/70 → PROMOTE 5m/30m packs Pass58",
+    ),
+    yt(
+      "false_break",
+      { lookback: 50 },
+      "Rayner Teo",
+      "FB LB50 → PROMOTE 5m pack Pass58（1m ret DROP）",
+    ),
+    yt(
+      "false_break",
+      { lookback: 24 },
+      "FX王子",
+      "wick-reject FB LB24 → PROMOTE 30m pack Pass58",
+    ),
+    yt(
+      "bb_touch",
+      { period: 20, mult: 1.5 },
+      "web:IG",
+      "BB×1.5 → PROMOTE 5m pack Pass58",
+    ),
+    yt(
+      "bb_touch",
+      { period: 20, mult: 1 },
+      "水島翔",
+      "BB×1 range-edge → PROMOTE 15m pack Pass58",
+    ),
+    yt(
+      "bb_squeeze_break",
+      { period: 20, mult: 2, lookback: 20 },
+      "Rayner Teo",
+      "squeeze LB20 → PROMOTE 1m HOLD Pass58",
+    ),
+    yt(
+      "consol_break",
+      { window: 10, maxRangeAtr: 1.5, atrPeriod: 14 },
+      "迷晴れFX",
+      "consol 10/1.5 → PROMOTE 1m HOLD Pass58",
+    ),
+  );
+
   return dedupe(out);
 }
