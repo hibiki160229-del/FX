@@ -976,5 +976,39 @@ export function youtubeCandidates(): RuleCandidate[] {
     ),
   );
 
+  // —— Pass62 Investopedia S/R + IG (2026-12-06) ——
+  out.push(
+    yt(
+      "consol_break",
+      { window: 9, maxRangeAtr: 1.5, atrPeriod: 14 },
+      "web:Investopedia",
+      "range then BO 9/1.5 → PROMOTE 1m Pass62 wr64.9% ret+0.08% n=37",
+    ),
+    yt(
+      "false_break",
+      { lookback: 28 },
+      "web:Investopedia",
+      "failed-break FB LB28 → PROMOTE 4h Pass62 wr67.7% ret+1.09% n=31 (ret-beats LB18)",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 14, oversold: 35, overbought: 65 },
+      "web:IG",
+      "RSI14 35/65 mid → PROMOTE 1h Pass62 score-beats 30/70; 1m rejected (ret WEAK)",
+    ),
+    yt(
+      "swing_break",
+      { lookback: 20, trendPeriod: 50, trendKind: "sma" },
+      "web:Investopedia",
+      "swing BO + SMA50 — Pass62 floors fail / inferior vs desk FB",
+    ),
+    yt(
+      "bb_touch",
+      { period: 20, mult: 2.2 },
+      "web:IG",
+      "BB20×2.2 — Pass62 NEW★ on several TFs but desk BB kept (score)",
+    ),
+  );
+
   return dedupe(out);
 }

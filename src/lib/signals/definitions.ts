@@ -260,17 +260,26 @@ function overlayRuleSet(
  * Per-interval packs — floors unchanged (WR≥50%, ret>0, n≥4, MDD≤25%; prefer n≥20).
  * H1 desk stays DEFAULT_RULE_SET. Short TFs run desk core where floors pass,
  * plus TF-scoped HOLD extras (consol / alt FB / squeeze) — not H1 desk replace.
- * BT: Yahoo Pass61 2026-12-06 (GO 7STEP learn; demote weak WR/ret; TD 401 → Yahoo).
+ * BT: Yahoo Pass62 2026-12-06 (Investopedia S/R + IG; demote weak WR/ret; TD 401 → Yahoo).
  */
 export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
   "1h": overlayRuleSet(DEFAULT_RULE_SET, {
     // Pass60: BB20×2.5 ret~0.04% WEAK → gaitame BB21×2.5 ret+0.23%
     bb_touch: { enabled: true, params: { period: 21, mult: 2.5 } },
+    // Pass62: IG RSI14 35/65 mid score-beats desk RSI14 30/70
+    rsi_reversal: {
+      enabled: true,
+      params: { period: 14, oversold: 35, overbought: 65 },
+    },
   }),
   "60m": overlayRuleSet(DEFAULT_RULE_SET, {
     bb_touch: { enabled: true, params: { period: 21, mult: 2.5 } },
+    rsi_reversal: {
+      enabled: true,
+      params: { period: 14, oversold: 35, overbought: 65 },
+    },
   }),
-  // 1m: RSI7 + BB×1; consol ret~0.02% WEAK → OFF
+  // 1m: RSI7 + BB×1 + Inv consol 9/1.5 (Pass62); IG RSI14 mid rejected (ret WEAK)
   "1m": overlayRuleSet(DEFAULT_RULE_SET, {
     rsi_reversal: {
       enabled: true,
@@ -279,8 +288,8 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     bb_touch: { enabled: true, params: { period: 20, mult: 1 } },
     false_break: { enabled: false, params: { lookback: 50 } },
     consol_break: {
-      enabled: false,
-      params: { window: 10, maxRangeAtr: 1.5, atrPeriod: 14 },
+      enabled: true,
+      params: { window: 9, maxRangeAtr: 1.5, atrPeriod: 14 },
     },
     bb_squeeze_break: {
       enabled: false,
@@ -346,10 +355,10 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 4h: BB×1.5 + FB LB18 (Pass60 FX王子 beats LB16 on WR/ret)
+  // 4h: BB×1.5 + FB LB28 (Pass62 Investopedia failed-break ret-beats LB18)
   "4h": overlayRuleSet(DEFAULT_RULE_SET, {
     bb_touch: { enabled: true, params: { period: 20, mult: 1.5 } },
-    false_break: { enabled: true, params: { lookback: 18 } },
+    false_break: { enabled: true, params: { lookback: 28 } },
     swing_break: { enabled: false },
     inside_bar_break: { enabled: false },
     rsi_reversal: { enabled: false },
