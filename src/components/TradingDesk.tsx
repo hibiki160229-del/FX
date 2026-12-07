@@ -267,17 +267,20 @@ export function TradingDesk({ initial }: Props) {
       }
       if (cancelled) return;
       if (result.data.floatingPnl && isUsableMark(result.data.floatingPnl.mark)) {
+        // Keep full server open-MTM rows (シグナル仮損益). Do not replace with a
+        // mark-only shell — that wiped visible rows while keepalive still had them.
         setRemoteFloating(result.data.floatingPnl);
       } else if (
         result.data.serverMark != null &&
         isUsableMark(result.data.serverMark)
       ) {
-        setRemoteFloating({
-          mark: result.data.serverMark,
+        setRemoteFloating((prev) => ({
+          mark: result.data.serverMark as number,
           updatedAt: result.data.serverMarkAt ?? Date.now(),
-          signals: [],
-          positions: [],
-        });
+          // Preserve prior open rows if this response omitted floatingPnl.
+          signals: prev?.signals ?? [],
+          positions: prev?.positions ?? [],
+        }));
       }
     };
 

@@ -3,6 +3,7 @@
 import {
   filterNoticesFromCutoff,
   filterNoticesRecent,
+  NOTICE_MAX_ITEMS,
   type SignalNotice,
 } from "@/lib/notices";
 import { useEffect, useId, useMemo, useState } from "react";
@@ -16,7 +17,8 @@ type Props = {
   onClear: () => void;
 };
 
-const FEED_CAP = 24;
+/** Match storage / server notice caps so ＋履歴 does not silently drop older rows. */
+const FEED_CAP = NOTICE_MAX_ITEMS;
 
 function formatPx(n: number) {
   return n.toFixed(3);
@@ -159,7 +161,8 @@ export function NoticeFeed({
 
       <p className="notices__lead">
         買い・売りシグナル（エントリー／利確／損切）が届くたびにここに残ります。
-        既定は直近1時間のみ。＋で 2026年11月30日（Asia/Tokyo）以降の履歴を開きます。
+        既定は直近1時間のみ。タイトル右の「履歴一覧／＋」で
+        2026年11月30日（Asia/Tokyo）以降の履歴を開きます。
         PCとスマホで共有されます。
       </p>
 

@@ -2,7 +2,8 @@
 
 import type { SignalNotice } from "@/lib/notices";
 import { LOT_JPY_NOTIONAL } from "@/lib/paper/broker";
-import { isUsableMark, zoneAwarePnl } from "@/lib/paper/pnl";
+import { isUsableMark } from "@/lib/paper/pnl";
+import { selectSignalPnlLiveRows } from "@/lib/pnl/signal-pnl-rows";
 import type { FloatingPnlState } from "@/lib/push/floating-pnl-store";
 import { useMemo } from "react";
 
@@ -45,20 +46,6 @@ function formatWhen(ms: number) {
   }
 }
 
-type LiveRow = {
-  key: string;
-  side: "long" | "short";
-  labelJa: string;
-  title: string;
-  when: number;
-  entryPrice: number;
-  takeProfit: number;
-  stopLoss: number;
-  pnl: number;
-  move: number;
-  valuedAt: number;
-};
-
 /**
  * Live (non-frozen) シグナル仮損益 — sits above 固定仮損益 in the notices stack.
  * Values recompute from notices + mark; mark may be the always-on server mid
@@ -72,83 +59,29 @@ export function SignalPnlPanel({
 }: Props) {
   const markOk = isUsableMark(mark);
 
-  const { liveRows, frozenCount } = useMemo(() => {
-    if (!markOk) {
-      // Notices not ready yet — show durable server rows from the last tick.
-      const remote = remoteFloating?.signals ?? [];
-      if (remote.length === 0) {
-        return { liveRows: [] as LiveRow[], frozenCount: 0 };
-      }
-      return {
-        liveRows: remote.map((r) => ({
-          key: r.key,
-          side: r.side,
-          labelJa: r.labelJa,
-          title: r.title,
-          when: r.when,
-          entryPrice: r.entryPrice,
-          takeProfit: r.takeProfit,
-          stopLoss: r.stopLoss,
-          pnl: r.pnl,
-          move: r.move,
-          valuedAt: r.valuedAt,
-        })),
-        frozenCount: 0,
-      };
-    }
-    let frozen = 0;
-    const live: LiveRow[] = [];
-    for (const n of notices.slice(0, 12)) {
-      const z = zoneAwarePnl(
-        n.side,
-        n.entryPrice,
+  const { liveRows, frozenCount, usedRemote } = useMemo(
+    () =>
+      selectSignalPnlLiveRows({
+        markOk,
         mark,
-        REF_LOTS,
-        n.takeProfit,
-        n.stopLoss,
-      );
-      if (z.frozen) {
-        frozen += 1;
-        continue;
-      }
-      live.push({
-        key: `${n.id}:${n.receivedAt}`,
-        side: n.side,
-        labelJa: n.labelJa,
-        title: n.title,
-        when: n.receivedAt,
-        entryPrice: n.entryPrice,
-        takeProfit: n.takeProfit,
-        stopLoss: n.stopLoss,
-        pnl: z.pnl,
-        move: z.move,
-        valuedAt: z.valuedAt,
-      });
-    }
-    // If local feed is empty but server still has open MTM rows, show those.
-    if (live.length === 0 && frozen === 0 && remoteFloating?.signals?.length) {
-      return {
-        liveRows: remoteFloating.signals.map((r) => ({
-          key: r.key,
-          side: r.side,
-          labelJa: r.labelJa,
-          title: r.title,
-          when: r.when,
-          entryPrice: r.entryPrice,
-          takeProfit: r.takeProfit,
-          stopLoss: r.stopLoss,
-          pnl: r.pnl,
-          move: r.move,
-          valuedAt: r.valuedAt,
-        })),
-        frozenCount: 0,
-      };
-    }
-    return { liveRows: live, frozenCount: frozen };
-  }, [notices, mark, markOk, remoteFloating]);
+        notices,
+        remoteSignals: remoteFloating?.signals ?? null,
+      }),
+    [notices, mark, markOk, remoteFloating],
+  );
+
+  const displayMark =
+    markOk && !usedRemote
+      ? mark
+      : remoteFloating && isUsableMark(remoteFloating.mark)
+        ? remoteFloating.mark
+        : markOk
+          ? mark
+          : 0;
+  const displayMarkOk = isUsableMark(displayMark);
 
   const markNote =
-    markSource === "server"
+    usedRemote || markSource === "server"
       ? "（サーバー常時更新）"
       : markSource === "live"
         ? null
@@ -166,13 +99,7 @@ export function SignalPnlPanel({
         <h2 className="pnl__title">シグナル仮損益</h2>
         <p className="pnl__mark">
           現在値{" "}
-          <strong>
-            {markOk
-              ? formatPx(mark)
-              : remoteFloating && isUsableMark(remoteFloating.mark)
-                ? formatPx(remoteFloating.mark)
-                : "—"}
-          </strong>
+          <strong>{displayMarkOk ? formatPx(displayMark) : "—"}</strong>
           {markNote ? (
             <span className="pnl__mark-note"> {markNote}</span>
           ) : null}
@@ -186,7 +113,7 @@ export function SignalPnlPanel({
 
       {liveRows.length === 0 ? (
         <p className="pnl__empty">
-          {!markOk && !(remoteFloating && isUsableMark(remoteFloating.mark))
+          {!displayMarkOk
             ? "現在値の取得待ちです"
             : frozenCount > 0
               ? "圏外のシグナルはありません（固定分は下の一覧へ）"
@@ -208,7 +135,7 @@ export function SignalPnlPanel({
               <p className="pnl__row-title">{row.title}</p>
               <p className="pnl__meta">
                 仮エントリー {formatPx(row.entryPrice)} → 現在{" "}
-                {formatPx(markOk ? mark : row.valuedAt)}（
+                {formatPx(displayMarkOk ? displayMark : row.valuedAt)}（
                 {row.move >= 0 ? "+" : ""}
                 {row.move.toFixed(3)}）
               </p>
