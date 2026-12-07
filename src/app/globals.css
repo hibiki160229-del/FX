@@ -2479,11 +2479,10 @@ a {
   }
 }
 
-/* —— Desktop: compact layout, larger readable type —— */
+/* —— Desktop: shrink oversized hero / type so PC isn't "fullscreen huge" —— */
 @media (min-width: 721px) {
-  /* Bump rem base so body / labels / titles read easier on PC */
   html {
-    font-size: 17px;
+    font-size: 15px;
   }
 
   .hero {
@@ -2502,20 +2501,20 @@ a {
   }
 
   .hero__brand-ja {
-    font-size: clamp(2.2rem, 5vw, 3.6rem);
+    font-size: clamp(2rem, 4.5vw, 3.25rem);
   }
 
   .hero__brand-en {
-    font-size: clamp(0.95rem, 1.6vw, 1.2rem);
+    font-size: clamp(0.85rem, 1.4vw, 1.05rem);
   }
 
   .hero__headline {
-    font-size: clamp(1.35rem, 2.4vw, 1.85rem);
+    font-size: clamp(1.2rem, 2.2vw, 1.65rem);
     margin-bottom: 1.35rem;
   }
 
   .hero__lead {
-    font-size: 1.05rem;
+    font-size: 0.95rem;
     margin-bottom: 1.35rem;
   }
 
@@ -2524,18 +2523,11 @@ a {
   }
 
   .desk__pair {
-    font-size: 1.45rem;
+    font-size: 1.2rem;
   }
 
   .desk__price {
-    font-size: 1.65rem;
-  }
-
-  .desk__source,
-  .desk__updated,
-  .desk__meta-line,
-  .desk__freshness-note {
-    font-size: 0.92rem;
+    font-size: 1.3rem;
   }
 
   .desk__chart-wrap--hero {
@@ -2551,45 +2543,19 @@ a {
   .desk__panel h2,
   .notices__title,
   .push__title,
-  .pnl__title,
-  .fold__title {
-    font-size: 1.4rem;
-  }
-
-  .desk__panel-lead,
-  .notices__lead,
-  .push__lead,
-  .push__hint,
-  .pnl__lead,
-  .fold__summary {
-    font-size: 0.98rem;
+  .pnl__title {
+    font-size: 1.2rem;
   }
 
   .btn {
-    padding: 0.65rem 1.15rem;
-    font-size: 1rem;
-  }
-
-  .indicator-chip__label {
-    font-size: 0.95rem;
-  }
-
-  .indicator-chip__hint,
-  .notices__when,
-  .pnl__when,
-  .entry-banner__kicker,
-  .entry-banner__strength {
-    font-size: 0.82rem;
-  }
-
-  .footer {
-    font-size: 0.9rem;
+    padding: 0.55rem 1.05rem;
+    font-size: 0.88rem;
   }
 }
 
 @media (min-width: 1200px) {
   html {
-    font-size: 18px;
+    font-size: 14.5px;
   }
 
   .hero {
