@@ -321,13 +321,20 @@ a {
 }
 
 /* Hash targets — keep titles clear of the sticky mobile toolbar */
+#top,
 #entry-alerts,
 #notices,
+#signal-pnl,
 #fixed-pnl,
 #pnl-tracker,
 #signal-hints,
 #push-enable {
   scroll-margin-top: 4.5rem;
+}
+
+/* —— Desktop bottom taskbar (PC only) —— */
+.taskbar {
+  display: none;
 }
 
 .desk__meta {
@@ -2483,6 +2490,82 @@ a {
 @media (min-width: 721px) {
   html {
     font-size: 15px;
+  }
+
+  .page {
+    padding-bottom: 3.75rem;
+  }
+
+  #top,
+  #desk,
+  #entry-alerts,
+  #notices,
+  #signal-pnl,
+  #fixed-pnl,
+  #pnl-tracker,
+  #signal-hints,
+  #push-enable {
+    scroll-margin-bottom: 4.25rem;
+  }
+
+  .taskbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 50;
+    min-height: 3.1rem;
+    padding: 0.45rem 1.15rem;
+    border-top: 1px solid rgba(158, 196, 210, 0.22);
+    background: linear-gradient(
+      180deg,
+      rgba(3, 22, 32, 0.94) 0%,
+      rgba(1, 12, 20, 0.98) 100%
+    );
+    backdrop-filter: blur(12px);
+  }
+
+  .taskbar__brand {
+    flex-shrink: 0;
+    font-family: var(--font-display), serif;
+    font-size: 0.95rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: var(--foam);
+  }
+
+  .taskbar__brand:hover {
+    color: var(--gold-soft);
+  }
+
+  .taskbar__links {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 0.15rem 0.35rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .taskbar__link {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.35rem 0.55rem;
+    font-size: 0.82rem;
+    letter-spacing: 0.04em;
+    color: rgba(232, 240, 242, 0.72);
+    border: 1px solid transparent;
+  }
+
+  .taskbar__link:hover {
+    color: var(--gold-soft);
+    border-color: rgba(168, 224, 212, 0.35);
   }
 
   .hero {
