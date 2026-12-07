@@ -33,8 +33,10 @@ export function pricePnlJpy(
   ) {
     return 0;
   }
-  const pnl =
+  const raw =
     (mark - entryPrice) * direction(side) * (lots * LOT_JPY_NOTIONAL);
+  // Integer yen so 利益/損失/合計 counts + sums never drift from display rounding.
+  const pnl = Math.round(raw);
   // Avoid signed-zero (−0) so UI never shows 「-￥0」.
   return pnl === 0 ? 0 : pnl;
 }

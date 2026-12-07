@@ -4,6 +4,7 @@ import { zoneAwarePnl } from "@/lib/paper/pnl";
 import { openMarket, type OpenMarketOpts } from "@/lib/paper/broker";
 import { isUsableMark } from "@/lib/paper/zones";
 import {
+  getFixedPnlWipeEpoch,
   listFixedPnlSnapshots,
   upsertFixedPnlSnapshots,
   type FixedPnlSnapshot,
@@ -168,6 +169,7 @@ export async function manageOpenPaper(
 
   const snapshots: FixedPnlSnapshot[] = [];
   const floatingSignals: FloatingSignalRow[] = [];
+  const wipeEpoch = await getFixedPnlWipeEpoch();
 
   const notices = await listServerNotices();
   for (const n of notices) {
@@ -181,7 +183,10 @@ export async function manageOpenPaper(
       n.stopLoss,
     );
     if (z.frozen && (z.zone === "tp" || z.zone === "sl")) {
-      snapshots.push(fixedFromNotice(n, z.zone, z.pnl, z.valuedAt));
+      // After admin wipe, pre-wipe notices stay out of 固定仮損益 (no ¥100k leftovers).
+      if (n.receivedAt >= wipeEpoch) {
+        snapshots.push(fixedFromNotice(n, z.zone, z.pnl, z.valuedAt));
+      }
       continue;
     }
     floatingSignals.push(floatingFromNotice(n, z.pnl, z.move, z.valuedAt));

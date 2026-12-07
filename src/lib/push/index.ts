@@ -23,8 +23,11 @@ export {
   type ServerSignalNotice,
 } from "./server-notices";
 export {
+  clearFixedPnlSnapshots,
+  getFixedPnlWipeEpoch,
   listFixedPnlSnapshots,
   upsertFixedPnlSnapshots,
+  FIXED_PNL_WIPE_META_KEY,
   type FixedPnlSnapshot,
 } from "./fixed-pnl-store";
 export {

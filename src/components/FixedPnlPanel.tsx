@@ -9,6 +9,10 @@ import {
 import { LOT_JPY_NOTIONAL } from "@/lib/paper/broker";
 import { isUsableMark, zoneAwarePnl, type LevelZone } from "@/lib/paper/pnl";
 import {
+  fixedOverviewConsistent,
+  summarizeFixedPnl,
+} from "@/lib/pnl/fixed-overview";
+import {
   loadFixedPnlLocal,
   mergeFixedPnlRows,
   saveFixedPnlLocal,
@@ -33,6 +37,8 @@ type Props = {
   notices: SignalNotice[];
   /** Server snapshots so phone shows 額 even before local freeze recompute. */
   remoteFixed?: FixedPnlRemoteRow[];
+  /** Server wipe epoch — live freezes before this stay out of 固定仮損益. */
+  wipeEpoch?: number;
 };
 
 function yen(n: number) {
@@ -83,8 +89,14 @@ type FixedItem = {
  * Summary stays visible; history 一覧 expands via ＋.
  * Live freeze from notices + shared server snapshots (cross-device 額).
  * Notice-side only — paper 建玉 rows are ignored to avoid double-count.
+ * Yen are integer @ LOT_JPY_NOTIONAL so 利益+損失件数/円 === 合計.
  */
-export function FixedPnlPanel({ mark, notices, remoteFixed = [] }: Props) {
+export function FixedPnlPanel({
+  mark,
+  notices,
+  remoteFixed = [],
+  wipeEpoch = 0,
+}: Props) {
   const markOk = isUsableMark(mark);
   const lastPublish = useRef("");
   const lastPublishAt = useRef(0);
@@ -104,12 +116,15 @@ export function FixedPnlPanel({ mark, notices, remoteFixed = [] }: Props) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyPanelId = useId();
 
+  const fromMs = Math.max(FIXED_PNL_FROM_MS, wipeEpoch || 0);
+
   const liveItems = useMemo(() => {
     const items: FixedItem[] = [];
     if (!markOk) return items;
 
     for (const n of notices) {
       if (!isOnOrAfterNoticeCutoff(n.receivedAt)) continue;
+      if (n.receivedAt < fromMs) continue;
       const z = zoneAwarePnl(
         n.side,
         n.entryPrice,
@@ -132,7 +147,7 @@ export function FixedPnlPanel({ mark, notices, remoteFixed = [] }: Props) {
     }
 
     return items;
-  }, [notices, mark, markOk]);
+  }, [notices, mark, markOk, fromMs]);
 
   // Publish live freezes so the other device (phone) can show 額.
   // Throttle to ≤1 POST / 5s — mark ticks would otherwise POST every poll.
@@ -190,41 +205,47 @@ export function FixedPnlPanel({ mark, notices, remoteFixed = [] }: Props) {
   }, []);
 
   const fixedOverview = useMemo(() => {
-    const map = new Map<string, FixedItem>();
-
+    // Live freeze wins on key collision (fresher mark on this device).
+    const map = new Map<
+      string,
+      {
+        key: string;
+        title: string;
+        when: number;
+        zone: "tp" | "sl";
+        pnl: number;
+        kind: "signal" | "position";
+      }
+    >();
     for (const r of remoteFixed) {
-      if (!isOnOrAfterNoticeCutoff(r.when)) continue;
-      if (r.zone !== "tp" && r.zone !== "sl") continue;
-      if (!Number.isFinite(r.pnl)) continue;
-      // Notice-side only — skip legacy paper position snapshots.
-      if (r.kind === "position" || r.key.startsWith("pos:")) continue;
       map.set(r.key, {
         key: r.key,
         title: r.title,
         when: r.when,
         zone: r.zone,
-        pnl: r.pnl === 0 ? 0 : r.pnl,
-        kind: "signal",
-        side: "long",
-        valuedAt: Number.NaN,
+        pnl: r.pnl,
+        kind: r.kind,
       });
     }
-
-    // Live freeze wins (fresher mark on this device)
     for (const i of liveItems) {
-      map.set(i.key, i);
+      map.set(i.key, {
+        key: i.key,
+        title: i.title,
+        when: i.when,
+        zone: i.zone as "tp" | "sl",
+        pnl: i.pnl,
+        kind: "signal",
+      });
     }
-
-    const items = [...map.values()].sort((a, b) => b.when - a.when);
-    const profits = items.filter((i) => i.pnl > 0);
-    const losses = items.filter((i) => i.pnl < 0);
-    const flat = items.filter((i) => i.pnl === 0);
-    const profitSum = profits.reduce((s, i) => s + i.pnl, 0);
-    const lossSum = losses.reduce((s, i) => s + i.pnl, 0);
-    const total = profitSum + lossSum;
-
-    return { items, profits, losses, flat, profitSum, lossSum, total };
-  }, [liveItems, remoteFixed]);
+    const merged = summarizeFixedPnl([...map.values()], { fromMs });
+    if (
+      process.env.NODE_ENV !== "production" &&
+      !fixedOverviewConsistent(merged)
+    ) {
+      console.warn("fixedOverview invariant broken", merged);
+    }
+    return merged;
+  }, [liveItems, remoteFixed, fromMs]);
 
   const historySummary =
     fixedOverview.items.length === 0

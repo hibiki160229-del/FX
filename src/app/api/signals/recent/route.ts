@@ -1,5 +1,6 @@
 import { loadServerPaper } from "@/lib/paper";
 import {
+  getFixedPnlWipeEpoch,
   listFixedPnlSnapshots,
   listServerNotices,
   loadFloatingPnlState,
@@ -11,16 +12,20 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const [notices, fixedPnl, paper, floatingPnl, watch] = await Promise.all([
-    listServerNotices(),
-    listFixedPnlSnapshots(),
-    loadServerPaper(),
-    loadFloatingPnlState(),
-    loadWatchStatus(),
-  ]);
+  const [notices, fixedPnl, paper, floatingPnl, watch, fixedPnlWipeEpoch] =
+    await Promise.all([
+      listServerNotices(),
+      listFixedPnlSnapshots(),
+      loadServerPaper(),
+      loadFloatingPnlState(),
+      loadWatchStatus(),
+      getFixedPnlWipeEpoch(),
+    ]);
   return NextResponse.json({
     notices,
     fixedPnl,
+    /** Bumped on admin wipe — clients clear localStorage catch-up when newer. */
+    fixedPnlWipeEpoch,
     paper,
     floatingPnl,
     /** Last server mid used for always-on open MTM (tab-closed). */

@@ -1,7 +1,13 @@
 /**
  * Device-local mirror of 固定仮損益 snapshots.
- * Survives Postgres wipe / republish so desk can catch-up POST to the server.
+ * Survives accidental Postgres empty responses — but yields to an explicit
+ * server wipeEpoch so intentional resets (and ¥100k→¥30k clean slate) stick.
  */
+
+import {
+  isNoticeSideFixedKey,
+  normalizeFixedPnlYen,
+} from "@/lib/pnl/fixed-overview";
 
 export type FixedPnlLocalRow = {
   key: string;
@@ -15,6 +21,7 @@ export type FixedPnlLocalRow = {
 };
 
 export const FIXED_PNL_STORAGE_KEY = "enmyaku.fixed-pnl.v1";
+export const FIXED_PNL_WIPE_EPOCH_KEY = "enmyaku.fixed-pnl.wipe-epoch.v1";
 const MAX = 60;
 
 function isRow(raw: unknown): raw is FixedPnlLocalRow {
@@ -32,6 +39,28 @@ function isRow(raw: unknown): raw is FixedPnlLocalRow {
   );
 }
 
+export function loadFixedPnlWipeEpoch(): number {
+  if (typeof window === "undefined") return 0;
+  try {
+    const raw = window.localStorage.getItem(FIXED_PNL_WIPE_EPOCH_KEY);
+    const n = raw == null ? 0 : Number(raw);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function saveFixedPnlWipeEpoch(epoch: number) {
+  if (typeof window === "undefined") return;
+  const n = Number.isFinite(epoch) && epoch > 0 ? epoch : 0;
+  window.localStorage.setItem(FIXED_PNL_WIPE_EPOCH_KEY, String(n));
+}
+
+export function clearFixedPnlLocal() {
+  if (typeof window === "undefined") return;
+  window.localStorage.removeItem(FIXED_PNL_STORAGE_KEY);
+}
+
 export function loadFixedPnlLocal(): FixedPnlLocalRow[] {
   if (typeof window === "undefined") return [];
   try {
@@ -39,11 +68,15 @@ export function loadFixedPnlLocal(): FixedPnlLocalRow[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
+    const wipeEpoch = loadFixedPnlWipeEpoch();
     return parsed
       .filter(isRow)
+      .filter((r) => isNoticeSideFixedKey(r.key, r.kind))
+      .filter((r) => r.when >= wipeEpoch)
       .map((r) => ({
         ...r,
-        pnl: r.pnl === 0 ? 0 : r.pnl,
+        kind: "signal" as const,
+        pnl: normalizeFixedPnlYen(r.pnl),
       }))
       .sort((a, b) => b.when - a.when)
       .slice(0, MAX);
@@ -54,15 +87,18 @@ export function loadFixedPnlLocal(): FixedPnlLocalRow[] {
 
 export function saveFixedPnlLocal(items: FixedPnlLocalRow[]) {
   if (typeof window === "undefined") return;
+  const wipeEpoch = loadFixedPnlWipeEpoch();
   const next = items
     .filter(isRow)
+    .filter((r) => isNoticeSideFixedKey(r.key, r.kind))
+    .filter((r) => r.when >= wipeEpoch)
     .map((r) => ({
       key: r.key,
       title: r.title.slice(0, 240),
       when: r.when,
       zone: r.zone,
-      pnl: r.pnl === 0 ? 0 : r.pnl,
-      kind: r.kind,
+      pnl: normalizeFixedPnlYen(r.pnl),
+      kind: "signal" as const,
       ...(r.side ? { side: r.side } : {}),
       ...(typeof r.valuedAt === "number" && Number.isFinite(r.valuedAt)
         ? { valuedAt: r.valuedAt }
@@ -78,12 +114,30 @@ export function mergeFixedPnlRows(
   base: FixedPnlLocalRow[],
   incoming: FixedPnlLocalRow[],
 ): FixedPnlLocalRow[] {
+  const wipeEpoch = loadFixedPnlWipeEpoch();
   const map = new Map<string, FixedPnlLocalRow>();
   for (const r of base) {
-    if (isRow(r)) map.set(r.key, r);
+    if (!isRow(r) || !isNoticeSideFixedKey(r.key, r.kind)) continue;
+    if (r.when < wipeEpoch) continue;
+    map.set(r.key, { ...r, kind: "signal", pnl: normalizeFixedPnlYen(r.pnl) });
   }
   for (const r of incoming) {
-    if (isRow(r)) map.set(r.key, r);
+    if (!isRow(r) || !isNoticeSideFixedKey(r.key, r.kind)) continue;
+    if (r.when < wipeEpoch) continue;
+    map.set(r.key, { ...r, kind: "signal", pnl: normalizeFixedPnlYen(r.pnl) });
   }
   return [...map.values()].sort((a, b) => b.when - a.when).slice(0, MAX);
+}
+
+/**
+ * Apply a server wipeEpoch: clear local rows when the server wipe is newer.
+ * Returns true when local cache was cleared.
+ */
+export function applyFixedPnlWipeEpoch(serverEpoch: number): boolean {
+  if (!Number.isFinite(serverEpoch) || serverEpoch <= 0) return false;
+  const local = loadFixedPnlWipeEpoch();
+  if (serverEpoch <= local) return false;
+  clearFixedPnlLocal();
+  saveFixedPnlWipeEpoch(serverEpoch);
+  return true;
 }
