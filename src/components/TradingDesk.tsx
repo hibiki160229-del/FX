@@ -30,7 +30,9 @@ import {
 } from "@/lib/notices";
 import { isUsableMark } from "@/lib/paper/zones";
 import {
+  applyFixedPnlWipeEpoch,
   loadFixedPnlLocal,
+  loadFixedPnlWipeEpoch,
   mergeFixedPnlRows,
   saveFixedPnlLocal,
   type FixedPnlLocalRow,
@@ -110,6 +112,7 @@ export function TradingDesk({ initial }: Props) {
   const [pollError, setPollError] = useState<string | null>(null);
   const [notices, setNotices] = useState<SignalNotice[]>([]);
   const [remoteFixed, setRemoteFixed] = useState<FixedPnlRemoteRow[]>([]);
+  const [fixedPnlWipeEpoch, setFixedPnlWipeEpoch] = useState(0);
   const [remoteFloating, setRemoteFloating] = useState<FloatingPnlState | null>(
     null,
   );
@@ -126,6 +129,7 @@ export function TradingDesk({ initial }: Props) {
   useEffect(() => {
     setRuleSet(loadSignalRuleSet());
     setNotices(loadNotices());
+    setFixedPnlWipeEpoch(loadFixedPnlWipeEpoch());
     // Seed 固定仮損益 from device cache before server round-trip so a wiped
     // / empty Postgres response cannot flash "履歴なし".
     const cachedFixed = loadFixedPnlLocal();
@@ -205,13 +209,13 @@ export function TradingDesk({ initial }: Props) {
 
     const sync = async () => {
       const localNotices = loadNotices();
-      const localFixed = loadFixedPnlLocal();
       await uploadLocal(localNotices);
       if (cancelled) return;
 
       const result = await fetchApiJson<{
         notices: SignalNotice[];
         fixedPnl?: FixedPnlRemoteRow[];
+        fixedPnlWipeEpoch?: number;
         floatingPnl?: FloatingPnlState | null;
         serverMark?: number | null;
         serverMarkAt?: number | null;
@@ -238,14 +242,29 @@ export function TradingDesk({ initial }: Props) {
         );
         return added > 0 ? items : prev;
       });
-      const remoteFixedRows = Array.isArray(result.data.fixedPnl)
-        ? (result.data.fixedPnl as FixedPnlLocalRow[])
-        : [];
-      // Never replace a richer device cache with an empty server list (wipe).
-      const mergedFixed = mergeFixedPnlRows(localFixed, remoteFixedRows);
-      saveFixedPnlLocal(mergedFixed);
-      setRemoteFixed(mergedFixed as FixedPnlRemoteRow[]);
-      await uploadLocalFixedOnce(remoteFixedRows, localFixed);
+      const serverWipeEpoch =
+        typeof result.data.fixedPnlWipeEpoch === "number" &&
+        Number.isFinite(result.data.fixedPnlWipeEpoch)
+          ? result.data.fixedPnlWipeEpoch
+          : 0;
+      // Intentional admin wipe beats localStorage catch-up (clears ¥100k leftovers).
+      const wiped = applyFixedPnlWipeEpoch(serverWipeEpoch);
+      if (serverWipeEpoch > 0) setFixedPnlWipeEpoch(serverWipeEpoch);
+      // Reload after wipeEpoch apply so catch-up cannot resurrect mixed-scale rows.
+      const localFixed = loadFixedPnlLocal();
+      if (wiped) {
+        uploadedLocalFixed.current = true;
+        setRemoteFixed([]);
+      } else {
+        const remoteFixedRows = Array.isArray(result.data.fixedPnl)
+          ? (result.data.fixedPnl as FixedPnlLocalRow[])
+          : [];
+        // Keep local when server is empty (accidental wipe guard).
+        const mergedFixed = mergeFixedPnlRows(localFixed, remoteFixedRows);
+        saveFixedPnlLocal(mergedFixed);
+        setRemoteFixed(mergedFixed as FixedPnlRemoteRow[]);
+        await uploadLocalFixedOnce(remoteFixedRows, localFixed);
+      }
       if (cancelled) return;
       if (result.data.floatingPnl && isUsableMark(result.data.floatingPnl.mark)) {
         setRemoteFloating(result.data.floatingPnl);
@@ -676,6 +695,7 @@ export function TradingDesk({ initial }: Props) {
           mark={mark}
           notices={notices}
           remoteFixed={remoteFixed}
+          wipeEpoch={fixedPnlWipeEpoch}
         />
       </div>
 

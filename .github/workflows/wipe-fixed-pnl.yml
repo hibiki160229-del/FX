@@ -1,0 +1,48 @@
+# Admin wipe of notice-side 固定仮損益 snapshots on live enmyaku.
+# Clears mixed ¥100k/¥30k frozen rows; clients honor wipeEpoch and stay empty
+# until new post-wipe freezes (LOT_JPY_NOTIONAL=30000 only).
+name: wipe-fixed-pnl
+
+on:
+  workflow_dispatch:
+
+jobs:
+  wipe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: DELETE /api/pnl/fixed
+        env:
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          ENMYAKU_KEEPALIVE_TOKEN: ${{ secrets.ENMYAKU_KEEPALIVE_TOKEN }}
+          APP_URL: https://enmyaku.apps.grok.bot
+        run: |
+          set -euo pipefail
+          GATE_RAW="${CURSOR_API_KEY:-}"
+          ADMIN_RAW="${ENMYAKU_KEEPALIVE_TOKEN:-}"
+          GATE="$(printf '%s' "${GATE_RAW}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          ADMIN="$(printf '%s' "${ADMIN_RAW}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+
+          if [ -z "${ADMIN}" ]; then
+            echo "::error::ENMYAKU_KEEPALIVE_TOKEN missing — cannot wipe"
+            exit 1
+          fi
+
+          curl_args=(-sS -o /tmp/wipe-fixed.json -w "%{http_code}" -X DELETE "${APP_URL}/api/pnl/fixed")
+          if [ -n "${GATE}" ]; then
+            curl_args+=(-H "x-cursor-app-token: ${GATE}")
+          fi
+          curl_args+=(-H "x-enmyaku-admin-token: ${ADMIN}")
+
+          code="$(curl "${curl_args[@]}")"
+          echo "HTTP ${code}"
+          cat /tmp/wipe-fixed.json
+          echo
+          if [ "${code}" != "200" ]; then
+            echo "::error::Wipe failed HTTP ${code}"
+            exit 1
+          fi
+          if ! grep -q '"ok":true' /tmp/wipe-fixed.json; then
+            echo "::error::Wipe response missing ok:true"
+            exit 1
+          fi

@@ -52,6 +52,7 @@ const localFixed: FixedPnlLocalRow[] = [
 const remoteEmpty: FixedPnlLocalRow[] = [];
 const merged = mergeFixedPnlRows(localFixed, remoteEmpty);
 if (merged.length !== 1) throw new Error("merge must keep local when remote empty");
+// Accidental empty remote still restores; intentional wipe uses wipeEpoch (see smoke-fixed-pnl-overview).
 
 await upsertFixedPnlSnapshots([
   {
