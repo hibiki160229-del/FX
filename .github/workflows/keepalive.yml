@@ -9,36 +9,60 @@
 # Team admins must allow "API keys opening apps" in the Apps dashboard.
 # Easiest alternative: Who can access → Public (no key needed).
 #
-# GitHub schedule floor is ~5 minutes. In-process 15s/60s timers only run while
-# the host stays warm after wake — so after the full scan we densify with
-# mtmOnly ticks (~30s) for several minutes inside this job.
+# GitHub Actions hard limits (schedule):
+# - Shortest cron interval is 5 minutes (`*/5` or equivalent).
+# - `schedule` is best-effort: under load (esp. top of each hour) runs are
+#   delayed and queued schedule events may be DROPPED entirely.
+# - Observed on this repo with plain `*/5`: median gap ~60 min (not 5).
+# - Schedules only fire from the default branch; public repos disable
+#   scheduled workflows after 60 days of no repo activity.
+# - Job wall-clock max is 6 hours; we stay under ~55 min per wake.
+#
+# Mitigation used here:
+# 1) Offset cron minutes away from :00 (high-load pileup).
+# 2) concurrency cancel-in-progress so a fresh wake replaces a stale bridge.
+# 3) Inside each wake, keep densifying (~30s mtm + periodic full scans)
+#    for up to ~55 minutes so closed-app PnL/notices stay hot even when
+#    GitHub only delivers ~hourly schedule events.
 name: keepalive
 
 on:
   schedule:
-    # Every 5 minutes (UTC). GitHub may delay a few minutes under load.
-    - cron: "*/5 * * * *"
+    # Every 5 minutes, offset from :00 to reduce drop/delay at hour starts.
+    # Equivalent cadence to */5, but minutes 2,7,12,...,57 instead of 0,5,...,55.
+    - cron: "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"
   workflow_dispatch:
+    inputs:
+      bridge_rounds:
+        description: "Full-scan rounds before exit (each ~5 min). Default 11 ≈ 55 min."
+        required: false
+        default: "11"
+
+concurrency:
+  group: enmyaku-keepalive
+  cancel-in-progress: true
 
 jobs:
   tick:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    # Cover a typical ~hourly schedule gap; cancel-in-progress shortens this
+    # when GitHub actually delivers the next 5-minute wake.
+    timeout-minutes: 58
     steps:
-      - name: POST /api/signals/tick (full scan)
+      - name: Keepalive bridge (full scan + densify)
         env:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
           ENMYAKU_KEEPALIVE_TOKEN: ${{ secrets.ENMYAKU_KEEPALIVE_TOKEN }}
           APP_URL: https://enmyaku.apps.grok.bot
+          BRIDGE_ROUNDS: ${{ github.event.inputs.bridge_rounds || '11' }}
         run: |
           set -euo pipefail
+
           # Platform gate (private apps): CURSOR_API_KEY → x-cursor-app-token only.
           # App-level auth: ENMYAKU_KEEPALIVE_TOKEN → x-enmyaku-admin-token
           # (never reuse CURSOR_API_KEY as the app admin secret).
-          GATE_RAW="${CURSOR_API_KEY:-}"
-          ADMIN_RAW="${ENMYAKU_KEEPALIVE_TOKEN:-}"
-          GATE="$(printf '%s' "${GATE_RAW}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-          ADMIN="$(printf '%s' "${ADMIN_RAW}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          GATE="$(printf '%s' "${CURSOR_API_KEY:-}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          ADMIN="$(printf '%s' "${ENMYAKU_KEEPALIVE_TOKEN:-}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 
           if [ -n "${GATE}" ]; then
             echo "Using x-cursor-app-token for private-app gate (token_len=${#GATE})"
@@ -51,138 +75,115 @@ jobs:
             echo "No ENMYAKU_KEEPALIVE_TOKEN — relying on Cursor identity from API key / signed-in viewer"
           fi
 
-          curl_args=(
-            -sS
-            -o /tmp/tick.json
-            -w "%{http_code}"
-            -X POST
-            -H "Content-Type: application/json"
-            -H "Accept: application/json"
-            --max-time 90
-          )
-          if [ -n "${GATE}" ]; then
-            # Docs-only header for *.apps.grok.bot — no Authorization Bearer.
-            curl_args+=(-H "x-cursor-app-token: ${GATE}")
-          fi
-          if [ -n "${ADMIN}" ]; then
-            curl_args+=(-H "x-enmyaku-admin-token: ${ADMIN}")
-          fi
+          post_json() {
+            # $1 = path, $2 = body, $3 = outfile, $4 = max-time seconds
+            local path="$1" body="$2" out="$3" maxtime="$4"
+            local curl_args=(
+              -sS
+              -o "${out}"
+              -w "%{http_code}"
+              -X POST
+              -H "Content-Type: application/json"
+              -H "Accept: application/json"
+              --max-time "${maxtime}"
+            )
+            if [ -n "${GATE}" ]; then
+              # Docs-only header for *.apps.grok.bot — no Authorization Bearer.
+              curl_args+=(-H "x-cursor-app-token: ${GATE}")
+            fi
+            if [ -n "${ADMIN}" ]; then
+              curl_args+=(-H "x-enmyaku-admin-token: ${ADMIN}")
+            fi
+            curl "${curl_args[@]}" -d "${body}" "${APP_URL}${path}" || echo "000"
+          }
 
-          code=$(curl "${curl_args[@]}" -d '{}' "${APP_URL}/api/signals/tick")
-          echo "HTTP ${code}"
-          head -c 800 /tmp/tick.json || true
-          echo
-          if [ "${code}" = "401" ] || [ "${code}" = "403" ]; then
-            echo "::error::Keepalive blocked (HTTP ${code}). Check: (1) CURSOR_API_KEY as x-cursor-app-token for private gate, (2) ENMYAKU_KEEPALIVE_TOKEN as x-enmyaku-admin-token (or API-key identity), (3) Allow API keys opening apps, or Public access."
-            exit 1
-          fi
-          if grep -qiE '<!doctype|sign_in_required|<html' /tmp/tick.json; then
-            echo "::error::Got HTML/sign-in body instead of tick JSON — keepalive did not run the watcher."
-            exit 1
-          fi
-          if ! grep -q '"ok"[[:space:]]*:[[:space:]]*true' /tmp/tick.json; then
-            echo "::error::Tick JSON missing ok:true — watcher did not complete."
-            exit 1
-          fi
-          case "${code}" in
-            200|204) exit 0 ;;
-            *) exit 1 ;;
-          esac
-
-      - name: POST /api/analysis/tick
-        env:
-          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
-          ENMYAKU_KEEPALIVE_TOKEN: ${{ secrets.ENMYAKU_KEEPALIVE_TOKEN }}
-          APP_URL: https://enmyaku.apps.grok.bot
-        run: |
-          set -euo pipefail
-          GATE="$(printf '%s' "${CURSOR_API_KEY:-}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-          ADMIN="$(printf '%s' "${ENMYAKU_KEEPALIVE_TOKEN:-}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-
-          curl_args=(
-            -sS
-            -o /tmp/analysis.json
-            -w "%{http_code}"
-            -X POST
-            -H "Content-Type: application/json"
-            -H "Accept: application/json"
-            --max-time 120
-          )
-          if [ -n "${GATE}" ]; then
-            curl_args+=(-H "x-cursor-app-token: ${GATE}")
-          fi
-          if [ -n "${ADMIN}" ]; then
-            curl_args+=(-H "x-enmyaku-admin-token: ${ADMIN}")
-          fi
-
-          code=$(curl "${curl_args[@]}" -d '{}' "${APP_URL}/api/analysis/tick")
-          echo "HTTP ${code}"
-          head -c 800 /tmp/analysis.json || true
-          echo
-          if [ "${code}" = "401" ] || [ "${code}" = "403" ]; then
-            echo "::error::Analysis keepalive blocked (HTTP ${code}). Set CURSOR_API_KEY for the private gate and/or ENMYAKU_KEEPALIVE_TOKEN for app auth."
-            exit 1
-          fi
-          if grep -qiE '<!doctype|sign_in_required|<html' /tmp/analysis.json; then
-            echo "::error::Got HTML/sign-in body instead of analysis tick JSON."
-            exit 1
-          fi
-          case "${code}" in
-            200|204) exit 0 ;;
-            *) exit 1 ;;
-          esac
-
-      - name: Densify floating / fixed PnL (mtmOnly)
-        env:
-          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
-          ENMYAKU_KEEPALIVE_TOKEN: ${{ secrets.ENMYAKU_KEEPALIVE_TOKEN }}
-          APP_URL: https://enmyaku.apps.grok.bot
-        run: |
-          set -euo pipefail
-          GATE="$(printf '%s' "${CURSOR_API_KEY:-}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-          ADMIN="$(printf '%s' "${ENMYAKU_KEEPALIVE_TOKEN:-}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-
-          curl_args=(
-            -sS
-            -o /tmp/mtm.json
-            -w "%{http_code}"
-            -X POST
-            -H "Content-Type: application/json"
-            -H "Accept: application/json"
-            --max-time 60
-          )
-          if [ -n "${GATE}" ]; then
-            curl_args+=(-H "x-cursor-app-token: ${GATE}")
-          fi
-          if [ -n "${ADMIN}" ]; then
-            curl_args+=(-H "x-enmyaku-admin-token: ${ADMIN}")
-          fi
-
-          # ~7 × 30s ≈ 3.5 min — bridges GitHub's 5-min schedule floor so
-          # シグナル仮損益 / TP・SL keep moving with the PC closed.
-          ok=0
-          for i in 1 2 3 4 5 6 7; do
-            sleep 30
-            code=$(curl "${curl_args[@]}" -d '{"mtmOnly":true}' "${APP_URL}/api/signals/tick" || echo "000")
-            echo "mtm #$i HTTP ${code}"
-            head -c 400 /tmp/mtm.json || true
+          require_ok_json() {
+            # $1 = code, $2 = file, $3 = label
+            local code="$1" file="$2" label="$3"
+            echo "${label}: HTTP ${code}"
+            head -c 800 "${file}" || true
             echo
             if [ "${code}" = "401" ] || [ "${code}" = "403" ]; then
-              echo "::error::Private gate blocked mtm densify (HTTP ${code})."
+              echo "::error::Keepalive blocked (${label} HTTP ${code}). Check: (1) CURSOR_API_KEY as x-cursor-app-token for private gate, (2) ENMYAKU_KEEPALIVE_TOKEN as x-enmyaku-admin-token, (3) Allow API keys opening apps, or Public access."
               exit 1
             fi
-            if grep -qiE '<!doctype|sign_in_required|<html' /tmp/mtm.json 2>/dev/null; then
-              echo "::error::Got HTML/sign-in on mtm densify — process not updating PnL."
+            if grep -qiE '<!doctype|sign_in_required|<html' "${file}" 2>/dev/null; then
+              echo "::error::Got HTML/sign-in body on ${label} — keepalive did not run the watcher."
               exit 1
             fi
-            if [ "${code}" = "200" ] || [ "${code}" = "204" ]; then
-              if grep -q '"ok"[[:space:]]*:[[:space:]]*true' /tmp/mtm.json; then
-                ok=$((ok + 1))
+          }
+
+          rounds="${BRIDGE_ROUNDS}"
+          case "${rounds}" in
+            ''|*[!0-9]*) rounds=11 ;;
+          esac
+          if [ "${rounds}" -lt 1 ]; then rounds=1; fi
+          if [ "${rounds}" -gt 12 ]; then rounds=12; fi
+          echo "bridge_rounds=${rounds} (≈$((rounds * 5)) min wall if not cancelled)"
+
+          full_ok=0
+          analysis_ok=0
+          mtm_ok=0
+          mtm_total=0
+
+          for round in $(seq 1 "${rounds}"); do
+            echo "::group::Round ${round}/${rounds} — full scan + densify"
+
+            # --- Full signals scan (notices + floating/fixed PnL) ---
+            code=$(post_json "/api/signals/tick" '{}' /tmp/tick.json 90)
+            require_ok_json "${code}" /tmp/tick.json "signals/tick round ${round}"
+            if ! grep -q '"ok"[[:space:]]*:[[:space:]]*true' /tmp/tick.json; then
+              echo "::error::Tick JSON missing ok:true — watcher did not complete (round ${round})."
+              exit 1
+            fi
+            case "${code}" in
+              200|204) full_ok=$((full_ok + 1)) ;;
+              *) echo "::error::Unexpected signals/tick HTTP ${code}"; exit 1 ;;
+            esac
+
+            # --- Analysis keepalive ---
+            code=$(post_json "/api/analysis/tick" '{}' /tmp/analysis.json 120)
+            require_ok_json "${code}" /tmp/analysis.json "analysis/tick round ${round}"
+            case "${code}" in
+              200|204) analysis_ok=$((analysis_ok + 1)) ;;
+              *) echo "::error::Unexpected analysis/tick HTTP ${code}"; exit 1 ;;
+            esac
+
+            # --- Densify floating / fixed PnL between full scans ---
+            # 9 × 30s ≈ 4.5 min — bridges toward the next 5-min schedule slot.
+            # Across ${rounds} this covers ~hourly GH drops when schedules are sparse.
+            for i in 1 2 3 4 5 6 7 8 9; do
+              sleep 30
+              mtm_total=$((mtm_total + 1))
+              code=$(post_json "/api/signals/tick" '{"mtmOnly":true}' /tmp/mtm.json 60)
+              echo "mtm r${round}#${i} HTTP ${code}"
+              head -c 400 /tmp/mtm.json || true
+              echo
+              if [ "${code}" = "401" ] || [ "${code}" = "403" ]; then
+                echo "::error::Private gate blocked mtm densify (HTTP ${code})."
+                exit 1
               fi
-            fi
+              if grep -qiE '<!doctype|sign_in_required|<html' /tmp/mtm.json 2>/dev/null; then
+                echo "::error::Got HTML/sign-in on mtm densify — process not updating PnL."
+                exit 1
+              fi
+              if [ "${code}" = "200" ] || [ "${code}" = "204" ]; then
+                if grep -q '"ok"[[:space:]]*:[[:space:]]*true' /tmp/mtm.json; then
+                  mtm_ok=$((mtm_ok + 1))
+                fi
+              fi
+            done
+
+            echo "::endgroup::"
+            echo "progress full_ok=${full_ok} analysis_ok=${analysis_ok} mtm_ok=${mtm_ok}/${mtm_total}"
           done
-          echo "mtm densify ok_count=${ok}/7"
-          if [ "${ok}" -lt 1 ]; then
+
+          echo "keepalive summary full_ok=${full_ok}/${rounds} analysis_ok=${analysis_ok}/${rounds} mtm_ok=${mtm_ok}/${mtm_total}"
+          if [ "${full_ok}" -lt 1 ]; then
+            echo "::error::No successful full signals/tick — notices/PnL may stall while idle."
+            exit 1
+          fi
+          if [ "${mtm_ok}" -lt 1 ]; then
             echo "::error::No successful mtmOnly tick — floating/fixed PnL may stall while idle."
             exit 1
           fi
