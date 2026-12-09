@@ -20,6 +20,7 @@ export {
   YAHOO_SSE_POLL_MS,
 } from "./config";
 export {
+  accumulateFormingBar,
   applyLiveMark,
   barsForLiveEval,
   intervalBarSeconds,

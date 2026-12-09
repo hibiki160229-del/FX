@@ -338,7 +338,7 @@ export function TradingDesk({ initial }: Props) {
   }, []);
 
   const liveBars = useMemo(
-    () => barsForLiveEval(payload.bars, liveQuote, 60),
+    () => barsForLiveEval(payload.bars, liveQuote, 60, DESK_OHLCV_INTERVAL),
     [payload.bars, liveQuote],
   );
 

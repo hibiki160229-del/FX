@@ -227,7 +227,13 @@ async function tickDesk1mFire(): Promise<AnnounceStats> {
     return { fired: 0, pushed: 0, hintsSeen: 0, alertsBuilt: 0 };
   }
   const quote = await resolveLiveQuote();
-  const bars = barsForLiveEval(payload.bars, quote, 60);
+  // Accumulate forming 1m OHLC across densify ticks (open-desk SSE parity).
+  const bars = barsForLiveEval(
+    payload.bars,
+    quote,
+    60,
+    DESK_OHLCV_INTERVAL,
+  );
   if (bars.length < 40) {
     return { fired: 0, pushed: 0, hintsSeen: 0, alertsBuilt: 0 };
   }
@@ -238,7 +244,9 @@ async function tickDesk1mFire(): Promise<AnnounceStats> {
     quote && Number.isFinite(quote.mid) && quote.mid > 0
       ? quote.mid
       : (bars[bars.length - 1]?.close ?? 0);
-  const alerts = buildEntryAlerts(hints, bars, mark);
+  const alerts = buildEntryAlerts(hints, bars, mark, {
+    allowClosedBarConfirm: true,
+  });
   const announced = await announceAlerts([
     { interval: DESK_OHLCV_INTERVAL, alerts },
   ]);
@@ -290,7 +298,7 @@ export async function tickSignalWatch(): Promise<SignalTickResult> {
       const pack = barsForHint(series, interval);
       if (!pack || pack.bars.length < 30) continue;
       const barSec = intervalBarSeconds(interval);
-      const bars = barsForLiveEval(pack.bars, quote, barSec);
+      const bars = barsForLiveEval(pack.bars, quote, barSec, interval);
       if (bars.length < 30) continue;
       const mark =
         quote && Number.isFinite(quote.mid) && quote.mid > 0
@@ -298,7 +306,9 @@ export async function tickSignalWatch(): Promise<SignalTickResult> {
           : (bars[bars.length - 1]?.close ?? 0);
       alertsByInterval.push({
         interval,
-        alerts: buildEntryAlerts(tfHints, bars, mark),
+        alerts: buildEntryAlerts(tfHints, bars, mark, {
+          allowClosedBarConfirm: true,
+        }),
       });
     }
   }

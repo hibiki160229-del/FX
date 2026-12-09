@@ -81,16 +81,80 @@ export function applyLiveMark(
   return [...bars.slice(0, -1), next];
 }
 
+const g = globalThis as typeof globalThis & {
+  __enmyakuFormingBars?: Map<string, OhlcvBar>;
+};
+
+function formingMap(): Map<string, OhlcvBar> {
+  if (!g.__enmyakuFormingBars) g.__enmyakuFormingBars = new Map();
+  return g.__enmyakuFormingBars;
+}
+
 /**
- * Open-desk parity: strip Yahoo stubs, then paint live mid for eval/fire.
- * When quote is missing, still strip stubs so chartConfirms sees closed bars.
+ * Open desk accumulates OHLC on the forming candle across many SSE mids.
+ * Closed-app densify only samples mid ~every 30s and would otherwise rebuild a
+ * flat o=h=l=c synthetic each tick (chartConfirms stays false). Persist the
+ * forming bucket in-process so high/low expand across keepalive densify rounds.
+ */
+export function accumulateFormingBar(
+  cleaned: OhlcvBar[],
+  quote: LiveQuote,
+  barSeconds: number,
+  intervalKey: string,
+): OhlcvBar[] {
+  const mid = quote.mid;
+  if (!Number.isFinite(mid) || mid <= 0) return cleaned;
+
+  const timeSec = Math.floor(quote.time / 1000);
+  const bucket = Math.floor(timeSec / barSeconds) * barSeconds;
+  const closed = cleaned.filter((b) => b.time < bucket);
+  const yahooBucket = cleaned.find((b) => b.time === bucket) ?? null;
+  const map = formingMap();
+  const prev = map.get(intervalKey);
+
+  let forming: OhlcvBar;
+  if (prev && prev.time === bucket) {
+    forming = {
+      ...prev,
+      high: Math.max(prev.high, mid, yahooBucket?.high ?? mid),
+      low: Math.min(prev.low, mid, yahooBucket?.low ?? mid),
+      close: mid,
+      volume: Math.max(prev.volume, yahooBucket?.volume ?? 0),
+    };
+  } else if (yahooBucket) {
+    forming = {
+      ...yahooBucket,
+      high: Math.max(yahooBucket.high, mid),
+      low: Math.min(yahooBucket.low, mid),
+      close: mid,
+    };
+  } else {
+    forming = {
+      time: bucket,
+      open: mid,
+      high: mid,
+      low: mid,
+      close: mid,
+      volume: 0,
+    };
+  }
+
+  map.set(intervalKey, forming);
+  return [...closed, forming];
+}
+
+/**
+ * Open-desk parity for closed-app eval/fire:
+ * strip Yahoo stubs, then accumulate live mid onto the forming bucket.
+ * `intervalKey` scopes the in-process forming candle (e.g. "1m", "15m").
  */
 export function barsForLiveEval(
   bars: OhlcvBar[],
   quote: LiveQuote | null | undefined,
   barSeconds = 60,
+  intervalKey = "1m",
 ): OhlcvBar[] {
   const cleaned = stripNonBucketTrailing(bars, barSeconds);
   if (!quote) return cleaned;
-  return applyLiveMark(cleaned, quote, barSeconds);
+  return accumulateFormingBar(cleaned, quote, barSeconds, intervalKey);
 }

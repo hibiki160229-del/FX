@@ -27,7 +27,7 @@ function upperWick(b: OhlcvBar) {
  * We only emit entry alerts when the latest candle shows a chart shape that
  * matches the intended direction (breakout / engulfing / rejection wick).
  */
-function chartConfirms(
+function chartConfirmsAtTip(
   side: EntrySide,
   bars: OhlcvBar[],
 ): boolean {
@@ -78,6 +78,21 @@ function chartConfirms(
   );
 }
 
+/**
+ * Confirm on the tip bar. Optionally also accept the last *closed* bar when the
+ * forming tip fails — closed-app densify cannot accumulate SSE range the way
+ * the open desk does, so tip-only confirms starve server fires.
+ */
+function chartConfirms(
+  side: EntrySide,
+  bars: OhlcvBar[],
+  allowClosedBarConfirm: boolean,
+): boolean {
+  if (chartConfirmsAtTip(side, bars)) return true;
+  if (!allowClosedBarConfirm || bars.length < 4) return false;
+  return chartConfirmsAtTip(side, bars.slice(0, -1));
+}
+
 function fingerprint(
   side: EntrySide,
   at: number,
@@ -91,10 +106,11 @@ function aggregateSide(
   side: EntrySide,
   entryPrice: number,
   bars: OhlcvBar[],
+  allowClosedBarConfirm: boolean,
 ): EntryAlert | null {
   const matched = hints.filter((h) => h.side === side);
   if (matched.length === 0) return null;
-  if (!chartConfirms(side, bars)) return null;
+  if (!chartConfirms(side, bars, allowClosedBarConfirm)) return null;
 
   const strength =
     matched.reduce((s, h) => s + h.strength, 0) / matched.length;
@@ -128,6 +144,15 @@ function aggregateSide(
   };
 }
 
+export type BuildEntryAlertsOpts = {
+  /**
+   * When true, chartConfirms may use the last closed bar if the forming tip
+   * fails. Use on closed-app / keepalive paths only — open desk keeps tip-only
+   * confirms with SSE-painted range.
+   */
+  allowClosedBarConfirm?: boolean;
+};
+
 /**
  * Build clear buy/sell entry alerts from active signal hints + mark price.
  * Prefers a single dominant side; if both fire, keeps the stronger one
@@ -137,13 +162,21 @@ export function buildEntryAlerts(
   hints: SignalHint[],
   bars: OhlcvBar[],
   entryPrice?: number,
+  opts?: BuildEntryAlertsOpts,
 ): EntryAlert[] {
   if (hints.length === 0 || bars.length === 0) return [];
   const mark = entryPrice ?? bars[bars.length - 1]?.close;
   if (!mark || !Number.isFinite(mark) || mark <= 0) return [];
+  const allowClosedBarConfirm = opts?.allowClosedBarConfirm === true;
 
-  const long = aggregateSide(hints, "long", mark, bars);
-  const short = aggregateSide(hints, "short", mark, bars);
+  const long = aggregateSide(hints, "long", mark, bars, allowClosedBarConfirm);
+  const short = aggregateSide(
+    hints,
+    "short",
+    mark,
+    bars,
+    allowClosedBarConfirm,
+  );
 
   if (!long && !short) return [];
   if (long && !short) return [long];
