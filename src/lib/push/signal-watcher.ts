@@ -256,7 +256,7 @@ export async function tickFloatingPnl(): Promise<SignalTickResult> {
 
 export async function tickSignalWatch(): Promise<SignalTickResult> {
   const { series, hints } = await collectMultiTfHints();
-  let hintsSeen = hints.length;
+  const hintsSeen = hints.length;
   const byInterval = new Map<string, typeof hints>();
   for (const h of hints) {
     const key = h.interval ?? "unknown";
