@@ -39,7 +39,7 @@ import {
 } from "@/lib/pnl/fixed-storage";
 import type { FloatingPnlState } from "@/lib/push/floating-pnl-store";
 import {
-  applyLiveMark,
+  barsForLiveEval,
   DESK_CHART_MAX_BARS,
   DESK_FRESH_MS,
   DESK_HIDDEN_POLL_MS,
@@ -337,10 +337,10 @@ export function TradingDesk({ initial }: Props) {
     return () => window.clearInterval(id);
   }, []);
 
-  const liveBars = useMemo(() => {
-    if (!liveQuote) return payload.bars;
-    return applyLiveMark(payload.bars, liveQuote, 60);
-  }, [payload.bars, liveQuote]);
+  const liveBars = useMemo(
+    () => barsForLiveEval(payload.bars, liveQuote, 60),
+    [payload.bars, liveQuote],
+  );
 
   // Live SSE mid wins while the desk is open. Otherwise use the always-on
   // server MTM mark so シグナル仮損益 matches what moved while the tab was

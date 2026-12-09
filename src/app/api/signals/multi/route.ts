@@ -3,6 +3,11 @@ import {
   takeRateLimit,
 } from "@/lib/analysis/rate-limit";
 import { buildEntryAlerts, type EntryAlert } from "@/lib/alerts";
+import { resolveLiveQuote } from "@/lib/providers";
+import {
+  barsForLiveEval,
+  intervalBarSeconds,
+} from "@/lib/realtime/apply-live-mark";
 import { collectMultiTfHints } from "@/lib/signals";
 import type { SignalHint } from "@/lib/types";
 import { NextResponse } from "next/server";
@@ -23,7 +28,10 @@ export async function GET(req: Request) {
   }
 
   try {
-    const { series, hints } = await collectMultiTfHints();
+    const [{ series, hints }, quote] = await Promise.all([
+      collectMultiTfHints(),
+      resolveLiveQuote(),
+    ]);
     const alerts: EntryAlert[] = [];
     const byInterval = new Map<string, SignalHint[]>();
     for (const h of hints) {
@@ -35,8 +43,17 @@ export async function GET(req: Request) {
     for (const [interval, tfHints] of byInterval) {
       const pack = series.find((s) => s.interval === interval);
       if (!pack) continue;
-      const mark = pack.bars[pack.bars.length - 1]?.close ?? 0;
-      alerts.push(...buildEntryAlerts(tfHints, pack.bars, mark));
+      const bars = barsForLiveEval(
+        pack.bars,
+        quote,
+        intervalBarSeconds(interval),
+      );
+      if (bars.length < 30) continue;
+      const mark =
+        quote && Number.isFinite(quote.mid) && quote.mid > 0
+          ? quote.mid
+          : (bars[bars.length - 1]?.close ?? 0);
+      alerts.push(...buildEntryAlerts(tfHints, bars, mark));
     }
 
     return NextResponse.json({
