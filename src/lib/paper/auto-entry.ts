@@ -174,6 +174,8 @@ export async function manageOpenPaper(
   const notices = await listServerNotices();
   for (const n of notices) {
     if (!isOnOrAfterNoticeCutoff(n.receivedAt)) continue;
+    // Pre-wipe notices must not float then vanish on TP/SL — same gate as 固定仮損益.
+    if (n.receivedAt < wipeEpoch) continue;
     const z = zoneAwarePnl(
       n.side,
       n.entryPrice,
@@ -183,10 +185,7 @@ export async function manageOpenPaper(
       n.stopLoss,
     );
     if (z.frozen && (z.zone === "tp" || z.zone === "sl")) {
-      // After admin wipe, pre-wipe notices stay out of 固定仮損益 (no ¥100k leftovers).
-      if (n.receivedAt >= wipeEpoch) {
-        snapshots.push(fixedFromNotice(n, z.zone, z.pnl, z.valuedAt));
-      }
+      snapshots.push(fixedFromNotice(n, z.zone, z.pnl, z.valuedAt));
       continue;
     }
     floatingSignals.push(floatingFromNotice(n, z.pnl, z.move, z.valuedAt));

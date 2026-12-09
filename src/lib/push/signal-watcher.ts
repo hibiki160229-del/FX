@@ -153,6 +153,7 @@ export async function tickSignalWatch(): Promise<SignalTickResult> {
 
   if (series.length > 0 && hints.length > 0) {
     // Build entry alerts per TF so chart-confirm uses that TF's bars.
+    // Includes desk 1m (SIGNAL_WATCH_TFS) — same pack EntryAlerts uses when open.
     const byInterval = new Map<string, typeof hints>();
     for (const h of hints) {
       const key = h.interval ?? "unknown";
