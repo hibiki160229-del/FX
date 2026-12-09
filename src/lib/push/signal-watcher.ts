@@ -1,11 +1,19 @@
-import { buildEntryAlerts } from "@/lib/alerts";
+import { buildEntryAlerts, type EntryAlert } from "@/lib/alerts";
 import { ENTRY_ALERT_COOLDOWN_MS } from "@/lib/alerts";
+import { getAnalysisStore } from "@/lib/analysis/server-store";
+import { fetchUsdJpyOhlcv } from "@/lib/data/fetch-ohlcv";
 import {
   tickPaperManagement,
   type SignalFrozenFill,
 } from "@/lib/paper/auto-entry";
 import {
+  DESK_OHLCV_INTERVAL,
+  DESK_OHLCV_RANGE,
+} from "@/lib/realtime/config";
+import {
   collectMultiTfHints,
+  evaluateSignals,
+  getRuleSetForInterval,
   type MultiTfBars,
 } from "@/lib/signals";
 import { sendPushToAll } from "./send";
@@ -23,8 +31,9 @@ import { saveWatchStatus } from "./watch-status";
 export const SIGNAL_WATCH_MS = 60_000;
 
 /**
- * Denser open MTM / TP-SL tick — floating シグナル仮損益 refresh without
- * waiting for the full signal scan.
+ * Dense closed-app tick: desk 1m entry fire + floating/fixed PnL.
+ * Matches open-desk EntryAlerts cadence (~30s OHLCV poll), not only the
+ * multi-TF full scan (~5 min inside keepalive).
  */
 export const FLOATING_PNL_WATCH_MS = 15_000;
 
@@ -100,6 +109,10 @@ export type SignalTickResult = {
   mark: number | null;
   intervals: string[];
   mtmOnly?: boolean;
+  /** Hints seen before chartConfirms / announce gates (diagnostics). */
+  hintsSeen?: number;
+  /** Alerts that passed chartConfirms (diagnostics). */
+  alertsBuilt?: number;
 };
 
 async function persistWatchHeartbeat(
@@ -117,24 +130,125 @@ async function persistWatchHeartbeat(
   }).catch(() => {});
 }
 
+type AnnounceStats = {
+  fired: number;
+  pushed: number;
+  hintsSeen: number;
+  alertsBuilt: number;
+};
+
 /**
- * Lightweight always-on path: live mid → notice TP/SL fixed + floating PnL.
- * Used by densified keepalive while the process is warm after a full scan.
+ * Persist + push entry alerts (shared by full multi-TF and dense 1m paths).
+ */
+async function announceAlerts(
+  alertsByInterval: Array<{ interval: string; alerts: EntryAlert[] }>,
+): Promise<AnnounceStats> {
+  const existingNotices = await listServerNotices();
+  const knownIds = new Set(existingNotices.map((n) => n.id));
+  const now = Date.now();
+  let fired = 0;
+  let pushed = 0;
+  let alertsBuilt = 0;
+
+  for (const { interval, alerts } of alertsByInterval) {
+    alertsBuilt += alerts.length;
+    for (const alert of alerts) {
+      const sideKey = `side:${interval}:${alert.side}`;
+      const alertKey = `${interval}:${alert.id}`;
+
+      if (knownIds.has(alert.id) || (await hasServerNotice(alert.id))) {
+        knownIds.add(alert.id);
+        continue;
+      }
+      if (recentSideAnnounced(existingNotices, alert.side, now)) continue;
+      if (!canAnnounceServer(alertKey) || !canAnnounceServer(sideKey)) continue;
+      markAnnouncedServer(alertKey);
+      markAnnouncedServer(sideKey);
+
+      // Entry moment with app closed: durable notice + push (no paper fill).
+      await prependServerNotice(alert);
+      knownIds.add(alert.id);
+      existingNotices.unshift({
+        id: alert.id,
+        side: alert.side,
+        labelJa: alert.labelJa,
+        title: alert.title,
+        entryPrice: alert.entryPrice,
+        takeProfit: alert.takeProfit,
+        stopLoss: alert.stopLoss,
+        rewardR: alert.rewardR,
+        strength: alert.strength,
+        reasons: alert.reasons,
+        at: alert.at,
+        receivedAt: now,
+      });
+      fired += 1;
+
+      const result = await sendPushToAll({
+        title: `マネーゲーム — ${alert.labelJa}エントリー（${interval}）`,
+        body: `入 ${alert.entryPrice.toFixed(3)} / 利確 ${alert.takeProfit.toFixed(3)} / 損切 ${alert.stopLoss.toFixed(3)}（${alert.rewardR}R）`,
+        url: "/#notices",
+        tag: alertKey,
+      });
+      pushed += result.sent;
+    }
+  }
+
+  return { fired, pushed, hintsSeen: 0, alertsBuilt };
+}
+
+/** Desk 1m rule set: prefer analysis-promoted active set (open-desk parity). */
+function desk1mRuleSet() {
+  const store = getAnalysisStore();
+  if (store.promotedCount > 0) return store.activeRuleSet;
+  return getRuleSetForInterval(DESK_OHLCV_INTERVAL);
+}
+
+/**
+ * Dense 1m entry fire — same TF + chartConfirms gate as open EntryAlerts,
+ * polled on the mtm densify cadence so confirming 1m candles are not missed
+ * between ~5 min full multi-TF scans.
+ */
+async function tickDesk1mFire(): Promise<AnnounceStats> {
+  const payload = await fetchUsdJpyOhlcv(
+    DESK_OHLCV_RANGE,
+    DESK_OHLCV_INTERVAL,
+  );
+  if (payload.bars.length < 40) {
+    return { fired: 0, pushed: 0, hintsSeen: 0, alertsBuilt: 0 };
+  }
+  const hints = evaluateSignals(payload.bars, desk1mRuleSet(), {
+    interval: DESK_OHLCV_INTERVAL,
+  });
+  const mark = payload.bars[payload.bars.length - 1]?.close ?? 0;
+  const alerts = buildEntryAlerts(hints, payload.bars, mark);
+  const announced = await announceAlerts([
+    { interval: DESK_OHLCV_INTERVAL, alerts },
+  ]);
+  return { ...announced, hintsSeen: hints.length };
+}
+
+/**
+ * Dense closed-app path: desk 1m fire (EntryAlerts parity) + MTM / TP-SL.
+ * Keepalive densify calls this every ~30s; full multi-TF remains on tickSignalWatch.
  */
 export async function tickFloatingPnl(): Promise<SignalTickResult> {
+  const fire = await tickDesk1mFire();
   const managed = await tickPaperManagement();
   const freezePushed = await pushSignalFreezes(managed.signalFrozen);
   const result: SignalTickResult = {
-    fired: 0,
-    pushed: freezePushed,
+    fired: fire.fired,
+    pushed: fire.pushed + freezePushed,
     paperOpened: 0,
     paperClosed: managed.signalFrozen.length,
     fixedUpserted: managed.fixedUpserted,
     floatingSignals: managed.floating?.signals.length ?? 0,
     floatingPositions: 0,
     mark: managed.mark,
-    intervals: [],
+    intervals: [DESK_OHLCV_INTERVAL],
     mtmOnly: true,
+    hintsSeen: fire.hintsSeen,
+    alertsBuilt: fire.alertsBuilt,
   };
   await persistWatchHeartbeat(result);
   return result;
@@ -142,82 +256,38 @@ export async function tickFloatingPnl(): Promise<SignalTickResult> {
 
 export async function tickSignalWatch(): Promise<SignalTickResult> {
   const { series, hints } = await collectMultiTfHints();
-  let fired = 0;
-  let pushed = 0;
+  let hintsSeen = hints.length;
+  const byInterval = new Map<string, typeof hints>();
+  for (const h of hints) {
+    const key = h.interval ?? "unknown";
+    const list = byInterval.get(key) ?? [];
+    list.push(h);
+    byInterval.set(key, list);
+  }
 
-  // Durable guards — in-memory cooldown alone is wiped on every cold wake
-  // (Cursor idle sleep → keepalive), which would re-push and rewrite receivedAt.
-  const existingNotices = await listServerNotices();
-  const knownIds = new Set(existingNotices.map((n) => n.id));
-  const now = Date.now();
-
+  const alertsByInterval: Array<{ interval: string; alerts: EntryAlert[] }> =
+    [];
   if (series.length > 0 && hints.length > 0) {
-    // Build entry alerts per TF so chart-confirm uses that TF's bars.
-    // Includes desk 1m (SIGNAL_WATCH_TFS) — same pack EntryAlerts uses when open.
-    const byInterval = new Map<string, typeof hints>();
-    for (const h of hints) {
-      const key = h.interval ?? "unknown";
-      const list = byInterval.get(key) ?? [];
-      list.push(h);
-      byInterval.set(key, list);
-    }
-
     for (const [interval, tfHints] of byInterval) {
       const pack = barsForHint(series, interval);
       if (!pack || pack.bars.length < 30) continue;
       const mark = pack.bars[pack.bars.length - 1]?.close ?? 0;
-      const alerts = buildEntryAlerts(tfHints, pack.bars, mark);
-
-      for (const alert of alerts) {
-        const sideKey = `side:${interval}:${alert.side}`;
-        const alertKey = `${interval}:${alert.id}`;
-
-        if (knownIds.has(alert.id) || (await hasServerNotice(alert.id))) {
-          knownIds.add(alert.id);
-          continue;
-        }
-        if (recentSideAnnounced(existingNotices, alert.side, now)) continue;
-        if (!canAnnounceServer(alertKey) || !canAnnounceServer(sideKey)) continue;
-        markAnnouncedServer(alertKey);
-        markAnnouncedServer(sideKey);
-
-        // Entry moment with app closed: durable notice + push (no paper fill).
-        await prependServerNotice(alert);
-        knownIds.add(alert.id);
-        existingNotices.unshift({
-          id: alert.id,
-          side: alert.side,
-          labelJa: alert.labelJa,
-          title: alert.title,
-          entryPrice: alert.entryPrice,
-          takeProfit: alert.takeProfit,
-          stopLoss: alert.stopLoss,
-          rewardR: alert.rewardR,
-          strength: alert.strength,
-          reasons: alert.reasons,
-          at: alert.at,
-          receivedAt: now,
-        });
-        fired += 1;
-
-        const result = await sendPushToAll({
-          title: `マネーゲーム — ${alert.labelJa}エントリー（${interval}）`,
-          body: `入 ${alert.entryPrice.toFixed(3)} / 利確 ${alert.takeProfit.toFixed(3)} / 損切 ${alert.stopLoss.toFixed(3)}（${alert.rewardR}R）`,
-          url: "/#notices",
-          tag: alertKey,
-        });
-        pushed += result.sent;
-      }
+      alertsByInterval.push({
+        interval,
+        alerts: buildEntryAlerts(tfHints, pack.bars, mark),
+      });
     }
   }
 
+  const announced = await announceAlerts(alertsByInterval);
+
   // Notice-side floating/fixed PnL (+ TP/SL freeze push) even on quiet ticks.
   const managed = await tickPaperManagement();
-  pushed += await pushSignalFreezes(managed.signalFrozen);
+  const freezePushed = await pushSignalFreezes(managed.signalFrozen);
 
   const result: SignalTickResult = {
-    fired,
-    pushed,
+    fired: announced.fired,
+    pushed: announced.pushed + freezePushed,
     paperOpened: 0,
     paperClosed: managed.signalFrozen.length,
     fixedUpserted: managed.fixedUpserted,
@@ -225,11 +295,11 @@ export async function tickSignalWatch(): Promise<SignalTickResult> {
     floatingPositions: 0,
     mark: managed.mark,
     intervals: series.map((s) => s.interval),
+    hintsSeen,
+    alertsBuilt: announced.alertsBuilt,
   };
 
-  // Durable heartbeat so desk/phone can see closed-PC updates are alive.
   await persistWatchHeartbeat(result);
-
   return result;
 }
 
@@ -247,7 +317,7 @@ export function startSignalWatcher() {
     void tickSignalWatch().catch(() => {});
   }, SIGNAL_WATCH_MS);
 
-  // Denser MTM so シグナル仮損益 keeps moving while the desk is closed.
+  // Dense 1m fire + MTM so closed-app notices match open-desk poll cadence.
   setTimeout(() => {
     void tickFloatingPnl().catch(() => {});
   }, 12_000);

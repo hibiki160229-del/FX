@@ -17,8 +17,9 @@ export const maxDuration = 60;
 
 /**
  * Keepalive / manual tick for server-side signal watch + push.
- * Body (optional): { mtmOnly?: boolean } — skip the full multi-TF scan and
- * only refresh floating/fixed PnL + TP/SL (densified closed-PC keepalive).
+ * Body (optional): { mtmOnly?: boolean } — dense closed-app path: desk 1m
+ * entry fire (EntryAlerts parity) + floating/fixed PnL / TP-SL. Full multi-TF
+ * scan runs when mtmOnly is omitted.
  */
 export async function POST(req: Request) {
   const auth = await requirePrivilegedAccess(req);
