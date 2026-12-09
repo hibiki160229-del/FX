@@ -17,13 +17,16 @@ export const DESK_OHLCV_RANGE = "5d";
 export const DESK_OHLCV_INTERVAL = "1m";
 
 /**
- * Extra TFs for desk-core + HOLD pack signals (floors unchanged).
- * Chart stays on DESK_OHLCV_INTERVAL; these fire the same desk rules more often.
+ * TFs for closed-app keepalive / multi-TF desk signals (floors unchanged).
+ * Must include DESK_OHLCV_INTERVAL (1m): EntryAlerts on an open desk fire from
+ * 1m chartConfirms + the 1m rule pack; omitting it made server ticks report
+ * fired:0 while the open app still announced notices.
  */
 export const SIGNAL_WATCH_TFS: ReadonlyArray<{
   interval: string;
   range: string;
 }> = [
+  { interval: DESK_OHLCV_INTERVAL, range: DESK_OHLCV_RANGE },
   { interval: "5m", range: "5d" },
   { interval: "15m", range: "60d" },
   { interval: "30m", range: "60d" },

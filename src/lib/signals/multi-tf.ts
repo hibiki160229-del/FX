@@ -11,7 +11,7 @@ export type MultiTfBars = {
   source: string;
 };
 
-/** Fetch OHLCV for each signal-watch TF (5m / 15m / 30m / 1h). */
+/** Fetch OHLCV for each signal-watch TF (1m desk + 5m / 15m / 30m / 1h). */
 export async function fetchSignalWatchBars(): Promise<MultiTfBars[]> {
   const settled = await Promise.allSettled(
     SIGNAL_WATCH_TFS.map(async (tf) => {
