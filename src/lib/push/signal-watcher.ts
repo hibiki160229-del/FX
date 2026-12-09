@@ -6,10 +6,15 @@ import {
   tickPaperManagement,
   type SignalFrozenFill,
 } from "@/lib/paper/auto-entry";
+import { resolveLiveQuote } from "@/lib/providers";
 import {
   DESK_OHLCV_INTERVAL,
   DESK_OHLCV_RANGE,
 } from "@/lib/realtime/config";
+import {
+  barsForLiveEval,
+  intervalBarSeconds,
+} from "@/lib/realtime/apply-live-mark";
 import {
   collectMultiTfHints,
   evaluateSignals,
@@ -208,6 +213,10 @@ function desk1mRuleSet() {
  * Dense 1m entry fire — same TF + chartConfirms gate as open EntryAlerts,
  * polled on the mtm densify cadence so confirming 1m candles are not missed
  * between ~5 min full multi-TF scans.
+ *
+ * Open desk paints SSE mid via applyLiveMark; closed-app must do the same or
+ * Yahoo's flat non-bucket stub keeps chartConfirms false (hintsSeen>0,
+ * alertsBuilt=0 forever).
  */
 async function tickDesk1mFire(): Promise<AnnounceStats> {
   const payload = await fetchUsdJpyOhlcv(
@@ -217,11 +226,19 @@ async function tickDesk1mFire(): Promise<AnnounceStats> {
   if (payload.bars.length < 40) {
     return { fired: 0, pushed: 0, hintsSeen: 0, alertsBuilt: 0 };
   }
-  const hints = evaluateSignals(payload.bars, desk1mRuleSet(), {
+  const quote = await resolveLiveQuote();
+  const bars = barsForLiveEval(payload.bars, quote, 60);
+  if (bars.length < 40) {
+    return { fired: 0, pushed: 0, hintsSeen: 0, alertsBuilt: 0 };
+  }
+  const hints = evaluateSignals(bars, desk1mRuleSet(), {
     interval: DESK_OHLCV_INTERVAL,
   });
-  const mark = payload.bars[payload.bars.length - 1]?.close ?? 0;
-  const alerts = buildEntryAlerts(hints, payload.bars, mark);
+  const mark =
+    quote && Number.isFinite(quote.mid) && quote.mid > 0
+      ? quote.mid
+      : (bars[bars.length - 1]?.close ?? 0);
+  const alerts = buildEntryAlerts(hints, bars, mark);
   const announced = await announceAlerts([
     { interval: DESK_OHLCV_INTERVAL, alerts },
   ]);
@@ -265,16 +282,23 @@ export async function tickSignalWatch(): Promise<SignalTickResult> {
     byInterval.set(key, list);
   }
 
+  const quote = await resolveLiveQuote();
   const alertsByInterval: Array<{ interval: string; alerts: EntryAlert[] }> =
     [];
   if (series.length > 0 && hints.length > 0) {
     for (const [interval, tfHints] of byInterval) {
       const pack = barsForHint(series, interval);
       if (!pack || pack.bars.length < 30) continue;
-      const mark = pack.bars[pack.bars.length - 1]?.close ?? 0;
+      const barSec = intervalBarSeconds(interval);
+      const bars = barsForLiveEval(pack.bars, quote, barSec);
+      if (bars.length < 30) continue;
+      const mark =
+        quote && Number.isFinite(quote.mid) && quote.mid > 0
+          ? quote.mid
+          : (bars[bars.length - 1]?.close ?? 0);
       alertsByInterval.push({
         interval,
-        alerts: buildEntryAlerts(tfHints, pack.bars, mark),
+        alerts: buildEntryAlerts(tfHints, bars, mark),
       });
     }
   }

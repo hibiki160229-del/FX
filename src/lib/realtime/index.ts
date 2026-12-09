@@ -19,4 +19,9 @@ export {
   OANDA_POLL_MS,
   YAHOO_SSE_POLL_MS,
 } from "./config";
-export { applyLiveMark } from "./apply-live-mark";
+export {
+  applyLiveMark,
+  barsForLiveEval,
+  intervalBarSeconds,
+  stripNonBucketTrailing,
+} from "./apply-live-mark";
