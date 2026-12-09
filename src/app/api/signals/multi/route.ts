@@ -47,6 +47,7 @@ export async function GET(req: Request) {
         pack.bars,
         quote,
         intervalBarSeconds(interval),
+        interval,
       );
       if (bars.length < 30) continue;
       const mark =

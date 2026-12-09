@@ -1,5 +1,9 @@
-import { buildEntryAlerts, type EntryAlert } from "@/lib/alerts";
-import { ENTRY_ALERT_COOLDOWN_MS } from "@/lib/alerts";
+import {
+  buildEntryAlerts,
+  evaluateDeskEntryFire,
+  ENTRY_ALERT_COOLDOWN_MS,
+  type EntryAlert,
+} from "@/lib/alerts";
 import { getAnalysisStore } from "@/lib/analysis/server-store";
 import { fetchUsdJpyOhlcv } from "@/lib/data/fetch-ohlcv";
 import {
@@ -17,7 +21,6 @@ import {
 } from "@/lib/realtime/apply-live-mark";
 import {
   collectMultiTfHints,
-  evaluateSignals,
   getRuleSetForInterval,
   type MultiTfBars,
 } from "@/lib/signals";
@@ -118,6 +121,15 @@ export type SignalTickResult = {
   hintsSeen?: number;
   /** Alerts that passed chartConfirms (diagnostics). */
   alertsBuilt?: number;
+  /** Proof: shared desk-fire path id (open EntryAlerts uses the same helper). */
+  firePath?: "desk1m-shared" | "multi-tf";
+  /** Proof: alert fingerprints written/attempted this tick. */
+  alertIds?: string[];
+  tipRange?: number;
+  tipFlat?: boolean;
+  usedClosedBarConfirm?: boolean;
+  /** Server notices after announce (floating source). */
+  noticesAfter?: number;
 };
 
 async function persistWatchHeartbeat(
@@ -209,40 +221,62 @@ function desk1mRuleSet() {
   return getRuleSetForInterval(DESK_OHLCV_INTERVAL);
 }
 
+type Desk1mFireResult = AnnounceStats & {
+  firePath: "desk1m-shared";
+  alertIds: string[];
+  tipRange: number;
+  tipFlat: boolean;
+  usedClosedBarConfirm: boolean;
+  noticesAfter: number;
+};
+
 /**
- * Dense 1m entry fire — same TF + chartConfirms gate as open EntryAlerts,
- * polled on the mtm densify cadence so confirming 1m candles are not missed
- * between ~5 min full multi-TF scans.
- *
- * Open desk paints SSE mid via applyLiveMark; closed-app must do the same or
- * Yahoo's flat non-bucket stub keeps chartConfirms false (hintsSeen>0,
- * alertsBuilt=0 forever).
+ * Dense 1m entry fire — **same** `evaluateDeskEntryFire` helper as open
+ * EntryAlerts (TradingDesk). Writes server notices + push (closed path).
  */
-async function tickDesk1mFire(): Promise<AnnounceStats> {
+async function tickDesk1mFire(): Promise<Desk1mFireResult> {
+  const empty = (): Desk1mFireResult => ({
+    fired: 0,
+    pushed: 0,
+    hintsSeen: 0,
+    alertsBuilt: 0,
+    firePath: "desk1m-shared",
+    alertIds: [],
+    tipRange: 0,
+    tipFlat: true,
+    usedClosedBarConfirm: false,
+    noticesAfter: 0,
+  });
+
   const payload = await fetchUsdJpyOhlcv(
     DESK_OHLCV_RANGE,
     DESK_OHLCV_INTERVAL,
   );
-  if (payload.bars.length < 40) {
-    return { fired: 0, pushed: 0, hintsSeen: 0, alertsBuilt: 0 };
-  }
+  if (payload.bars.length < 40) return empty();
+
   const quote = await resolveLiveQuote();
-  const bars = barsForLiveEval(payload.bars, quote, 60);
-  if (bars.length < 40) {
-    return { fired: 0, pushed: 0, hintsSeen: 0, alertsBuilt: 0 };
-  }
-  const hints = evaluateSignals(bars, desk1mRuleSet(), {
+  const fire = evaluateDeskEntryFire({
+    bars: payload.bars,
+    quote,
     interval: DESK_OHLCV_INTERVAL,
+    ruleSet: desk1mRuleSet(),
   });
-  const mark =
-    quote && Number.isFinite(quote.mid) && quote.mid > 0
-      ? quote.mid
-      : (bars[bars.length - 1]?.close ?? 0);
-  const alerts = buildEntryAlerts(hints, bars, mark);
+  if (fire.bars.length < 40) return empty();
+
   const announced = await announceAlerts([
-    { interval: DESK_OHLCV_INTERVAL, alerts },
+    { interval: DESK_OHLCV_INTERVAL, alerts: fire.alerts },
   ]);
-  return { ...announced, hintsSeen: hints.length };
+  const noticesAfter = (await listServerNotices()).length;
+  return {
+    ...announced,
+    hintsSeen: fire.hints.length,
+    firePath: "desk1m-shared",
+    alertIds: fire.alerts.map((a) => a.id),
+    tipRange: fire.tipRange,
+    tipFlat: fire.tipFlat,
+    usedClosedBarConfirm: fire.usedClosedBarConfirm,
+    noticesAfter,
+  };
 }
 
 /**
@@ -266,6 +300,12 @@ export async function tickFloatingPnl(): Promise<SignalTickResult> {
     mtmOnly: true,
     hintsSeen: fire.hintsSeen,
     alertsBuilt: fire.alertsBuilt,
+    firePath: fire.firePath,
+    alertIds: fire.alertIds,
+    tipRange: fire.tipRange,
+    tipFlat: fire.tipFlat,
+    usedClosedBarConfirm: fire.usedClosedBarConfirm,
+    noticesAfter: fire.noticesAfter,
   };
   await persistWatchHeartbeat(result);
   return result;
@@ -290,7 +330,7 @@ export async function tickSignalWatch(): Promise<SignalTickResult> {
       const pack = barsForHint(series, interval);
       if (!pack || pack.bars.length < 30) continue;
       const barSec = intervalBarSeconds(interval);
-      const bars = barsForLiveEval(pack.bars, quote, barSec);
+      const bars = barsForLiveEval(pack.bars, quote, barSec, interval);
       if (bars.length < 30) continue;
       const mark =
         quote && Number.isFinite(quote.mid) && quote.mid > 0
@@ -298,16 +338,22 @@ export async function tickSignalWatch(): Promise<SignalTickResult> {
           : (bars[bars.length - 1]?.close ?? 0);
       alertsByInterval.push({
         interval,
-        alerts: buildEntryAlerts(tfHints, bars, mark),
+        alerts: buildEntryAlerts(tfHints, bars, mark, {
+          allowClosedBarConfirm: true,
+        }),
       });
     }
   }
 
   const announced = await announceAlerts(alertsByInterval);
+  const alertIds = alertsByInterval.flatMap(({ alerts }) =>
+    alerts.map((a) => a.id),
+  );
 
   // Notice-side floating/fixed PnL (+ TP/SL freeze push) even on quiet ticks.
   const managed = await tickPaperManagement();
   const freezePushed = await pushSignalFreezes(managed.signalFrozen);
+  const noticesAfter = (await listServerNotices()).length;
 
   const result: SignalTickResult = {
     fired: announced.fired,
@@ -321,6 +367,9 @@ export async function tickSignalWatch(): Promise<SignalTickResult> {
     intervals: series.map((s) => s.interval),
     hintsSeen,
     alertsBuilt: announced.alertsBuilt,
+    firePath: "multi-tf",
+    alertIds,
+    noticesAfter,
   };
 
   await persistWatchHeartbeat(result);
