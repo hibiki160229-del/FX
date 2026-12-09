@@ -13,7 +13,10 @@ import { NoticeFeed } from "@/components/NoticeFeed";
 import { PushEnable } from "@/components/PushEnable";
 import { SignalHints } from "@/components/SignalHints";
 import { SignalPnlPanel } from "@/components/SignalPnlPanel";
-import { buildEntryAlerts, type EntryAlert } from "@/lib/alerts";
+import {
+  evaluateDeskEntryFire,
+  type EntryAlert,
+} from "@/lib/alerts";
 import { loadSignalRuleSet } from "@/lib/analysis";
 import type { OhlcvPayload } from "@/lib/data/fetch-ohlcv";
 import type { LiveQuote, ProviderStatus } from "@/lib/providers/types";
@@ -39,7 +42,6 @@ import {
 } from "@/lib/pnl/fixed-storage";
 import type { FloatingPnlState } from "@/lib/push/floating-pnl-store";
 import {
-  barsForLiveEval,
   DESK_CHART_MAX_BARS,
   DESK_FRESH_MS,
   DESK_HIDDEN_POLL_MS,
@@ -54,7 +56,6 @@ import {
 } from "@/lib/realtime";
 import {
   DEFAULT_RULE_SET,
-  evaluateSignals,
   latestBias,
   type SignalRuleSet,
 } from "@/lib/signals";
@@ -337,10 +338,18 @@ export function TradingDesk({ initial }: Props) {
     return () => window.clearInterval(id);
   }, []);
 
-  const liveBars = useMemo(
-    () => barsForLiveEval(payload.bars, liveQuote, 60, DESK_OHLCV_INTERVAL),
-    [payload.bars, liveQuote],
+  // Same helper as closed keepalive densify (`tickDesk1mFire`).
+  const deskFire = useMemo(
+    () =>
+      evaluateDeskEntryFire({
+        bars: payload.bars,
+        quote: liveQuote,
+        interval: payload.interval || DESK_OHLCV_INTERVAL,
+        ruleSet,
+      }),
+    [payload.bars, payload.interval, liveQuote, ruleSet],
   );
+  const liveBars = deskFire.bars;
 
   // Live SSE mid wins while the desk is open. Otherwise use the always-on
   // server MTM mark so シグナル仮損益 matches what moved while the tab was
@@ -352,7 +361,14 @@ export function TradingDesk({ initial }: Props) {
       ? remoteFloating.mark
       : null;
   const barClose = liveBars.at(-1)?.close ?? 0;
-  const mark = liveMid ?? serverMid ?? (isUsableMark(barClose) ? barClose : 0);
+  const mark =
+    liveMid ??
+    serverMid ??
+    (isUsableMark(deskFire.mark)
+      ? deskFire.mark
+      : isUsableMark(barClose)
+        ? barClose
+        : 0);
   const markSource: "live" | "server" | "bar" | "none" = liveMid
     ? "live"
     : serverMid
@@ -360,13 +376,7 @@ export function TradingDesk({ initial }: Props) {
       : isUsableMark(barClose)
         ? "bar"
         : "none";
-  const chartHints = useMemo(
-    () =>
-      evaluateSignals(liveBars, ruleSet, {
-        interval: payload.interval || DESK_OHLCV_INTERVAL,
-      }),
-    [liveBars, ruleSet, payload.interval],
-  );
+  const chartHints = deskFire.hints;
   const hints = useMemo(() => {
     const seen = new Set(chartHints.map((h) => h.id));
     const merged = [...chartHints];
@@ -378,10 +388,7 @@ export function TradingDesk({ initial }: Props) {
     }
     return merged.sort((a, b) => b.strength - a.strength);
   }, [chartHints, multiTfHints]);
-  const chartEntryAlerts = useMemo(
-    () => buildEntryAlerts(chartHints, liveBars, mark),
-    [chartHints, liveBars, mark],
-  );
+  const chartEntryAlerts = deskFire.alerts;
   const entryAlerts = useMemo(() => {
     const seen = new Set(chartEntryAlerts.map((a) => a.id));
     const merged = [...chartEntryAlerts];

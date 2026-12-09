@@ -1,4 +1,9 @@
 export { buildEntryAlerts, levelsForPosition } from "./entry";
+export type { BuildEntryAlertsOpts } from "./entry";
+export {
+  evaluateDeskEntryFire,
+  type DeskFireResult,
+} from "./desk-fire";
 export { computeRiskLevels } from "./levels";
 export {
   clearAlertCooldown,
