@@ -307,7 +307,7 @@ a {
 }
 
 .desk {
-  width: min(1120px, 100%);
+  width: min(960px, 100%);
   margin: 0 auto;
 }
 
@@ -321,13 +321,20 @@ a {
 }
 
 /* Hash targets — keep titles clear of the sticky mobile toolbar */
+#top,
 #entry-alerts,
 #notices,
+#signal-pnl,
 #fixed-pnl,
 #pnl-tracker,
 #signal-hints,
 #push-enable {
   scroll-margin-top: 4.5rem;
+}
+
+/* —— Desktop bottom taskbar (PC only) —— */
+.taskbar {
+  display: none;
 }
 
 .desk__meta {
@@ -2476,6 +2483,176 @@ a {
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+/* —— Desktop: shrink oversized hero / type so PC isn't "fullscreen huge" —— */
+@media (min-width: 721px) {
+  html {
+    font-size: 15px;
+  }
+
+  .page {
+    padding-bottom: 3.75rem;
+  }
+
+  #top,
+  #desk,
+  #entry-alerts,
+  #notices,
+  #signal-pnl,
+  #fixed-pnl,
+  #pnl-tracker,
+  #signal-hints,
+  #push-enable {
+    scroll-margin-bottom: 4.25rem;
+  }
+
+  .taskbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 50;
+    min-height: 3.1rem;
+    padding: 0.45rem 1.15rem;
+    border-top: 1px solid rgba(158, 196, 210, 0.22);
+    background: linear-gradient(
+      180deg,
+      rgba(3, 22, 32, 0.94) 0%,
+      rgba(1, 12, 20, 0.98) 100%
+    );
+    backdrop-filter: blur(12px);
+  }
+
+  .taskbar__brand {
+    flex-shrink: 0;
+    font-family: var(--font-display), serif;
+    font-size: 0.95rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: var(--foam);
+  }
+
+  .taskbar__brand:hover {
+    color: var(--gold-soft);
+  }
+
+  .taskbar__links {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 0.15rem 0.35rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .taskbar__link {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.35rem 0.55rem;
+    font-size: 0.82rem;
+    letter-spacing: 0.04em;
+    color: rgba(232, 240, 242, 0.72);
+    border: 1px solid transparent;
+  }
+
+  .taskbar__link:hover {
+    color: var(--gold-soft);
+    border-color: rgba(168, 224, 212, 0.35);
+  }
+
+  .hero {
+    min-height: min(58vh, 560px);
+    max-height: 600px;
+    padding-bottom: clamp(1.5rem, 3vh, 2.5rem);
+  }
+
+  .hero__cover-mask {
+    width: min(100%, 640px);
+    height: min(54vh, 520px);
+  }
+
+  .hero__content {
+    width: min(720px, calc(100% - 2.5rem));
+  }
+
+  .hero__brand-ja {
+    font-size: clamp(2rem, 4.5vw, 3.25rem);
+  }
+
+  .hero__brand-en {
+    font-size: clamp(0.85rem, 1.4vw, 1.05rem);
+  }
+
+  .hero__headline {
+    font-size: clamp(1.2rem, 2.2vw, 1.65rem);
+    margin-bottom: 1.35rem;
+  }
+
+  .hero__lead {
+    font-size: 0.95rem;
+    margin-bottom: 1.35rem;
+  }
+
+  .workspace {
+    padding: 2.5rem 1.25rem 3.25rem;
+  }
+
+  .desk__pair {
+    font-size: 1.2rem;
+  }
+
+  .desk__price {
+    font-size: 1.3rem;
+  }
+
+  .desk__chart-wrap--hero {
+    min-height: clamp(280px, 36vh, 420px);
+  }
+
+  .desk__chart-wrap--hero > div,
+  .desk__chart-wrap--hero .chart-canvas {
+    min-height: inherit;
+    height: clamp(280px, 36vh, 420px);
+  }
+
+  .desk__panel h2,
+  .notices__title,
+  .push__title,
+  .pnl__title {
+    font-size: 1.2rem;
+  }
+
+  .btn {
+    padding: 0.55rem 1.05rem;
+    font-size: 0.88rem;
+  }
+}
+
+@media (min-width: 1200px) {
+  html {
+    font-size: 14.5px;
+  }
+
+  .hero {
+    min-height: 520px;
+    max-height: 540px;
+  }
+
+  .hero__cover-mask {
+    width: min(100%, 560px);
+    height: min(480px, 50vh);
+  }
+
+  .desk {
+    width: min(900px, 100%);
   }
 }
 
