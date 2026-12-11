@@ -1455,6 +1455,41 @@ export function youtubeCandidates(): RuleCandidate[] {
     ),
   );
 
+  // —— Pass78 RSI9 champ fine + consol/double hunt + P77 leftovers (2026-12-06) ——
+  out.push(
+    yt(
+      "rsi_reversal",
+      { period: 9, oversold: 27, overbought: 76 },
+      "web:RSI9-champ",
+      "RSI9 27/76 — Pass78 1m score-hint vs RSI7 but ret regresses; kept RSI7",
+    ),
+    yt(
+      "rsi_reversal",
+      { period: 9, oversold: 26, overbought: 78 },
+      "web:RSI9-champ",
+      "RSI9 26/78 — Pass78 5m near-miss vs 26/77 (score mild, ret↓)",
+    ),
+    yt(
+      "consol_break",
+      { window: 10, maxRangeAtr: 1.5, atrPeriod: 14 },
+      "web:consol",
+      "Consol denser — Pass78 no preferN WR≥55% new TF enable (1m weak ret)",
+    ),
+    yt(
+      "double_bottom_break",
+      {
+        lookback: 60,
+        minSeparation: 5,
+        maxSeparation: 30,
+        troughTolerancePct: 0.005,
+        necklineBufferAtr: 0.15,
+        atrPeriod: 14,
+      },
+      "web:double",
+      "Double W/M enable hunt — Pass78 no preferN WR≥55% new TF enable",
+    ),
+  );
+
   return dedupe(out);
 }
 
