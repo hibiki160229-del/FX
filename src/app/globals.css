@@ -2341,7 +2341,7 @@ a {
 }
 
 .pnl__fixed-calendar-cell {
-  min-height: 3.6rem;
+  min-height: 3rem;
   padding: 0.28rem 0.22rem 0.32rem;
   background: rgba(3, 20, 30, 0.55);
   display: flex;
@@ -2351,8 +2351,17 @@ a {
 }
 
 .pnl__fixed-calendar-cell.is-pad {
-  min-height: 3.6rem;
+  min-height: 3rem;
   background: rgba(3, 20, 30, 0.28);
+}
+
+.pnl__fixed-calendar-cell.is-weekend {
+  background: rgba(3, 20, 30, 0.32);
+  color: rgba(232, 240, 242, 0.32);
+}
+
+.pnl__fixed-calendar-cell.is-weekend .pnl__fixed-calendar-daynum {
+  color: rgba(232, 240, 242, 0.28);
 }
 
 .pnl__fixed-calendar-cell.is-today {
@@ -2402,7 +2411,7 @@ a {
 
 @media (max-width: 640px) {
   .pnl__fixed-calendar-cell {
-    min-height: 3.2rem;
+    min-height: 2.7rem;
     padding: 0.2rem 0.12rem 0.25rem;
   }
 

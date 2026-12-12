@@ -7,6 +7,7 @@ import { pricePnlJpy } from "../src/lib/paper/pnl.ts";
 import {
   fixedOverviewConsistent,
   groupFixedPnlByTokyoDay,
+  isTokyoWeekendDay,
   normalizeFixedPnlYen,
   summarizeFixedPnl,
   tokyoDayKey,
@@ -95,6 +96,7 @@ if (tokyoDayKey(prevJstEvening) !== "2026-11-30") {
   throw new Error(`expected 2026-11-30 got ${tokyoDayKey(prevJstEvening)}`);
 }
 
+const satJst = Date.parse("2026-12-05T12:00:00+09:00");
 const daily = groupFixedPnlByTokyoDay([
   {
     key: "sig:d1",
@@ -121,6 +123,14 @@ const daily = groupFixedPnlByTokyoDay([
     kind: "signal",
   },
   {
+    key: "sig:sat",
+    title: "weekend",
+    when: satJst,
+    zone: "tp",
+    pnl: 8_888,
+    kind: "signal",
+  },
+  {
     key: "pos:skip",
     title: "skip",
     when: jstMidnightish,
@@ -130,7 +140,10 @@ const daily = groupFixedPnlByTokyoDay([
   },
 ]);
 if (daily.length !== 2) {
-  throw new Error(`expected 2 Tokyo days, got ${daily.length}`);
+  throw new Error(`expected 2 Tokyo weekdays, got ${daily.length}`);
+}
+if (daily.some((d) => isTokyoWeekendDay(d.day))) {
+  throw new Error(`weekend day leaked: ${JSON.stringify(daily)}`);
 }
 const d1130 = daily.find((d) => d.day === "2026-11-30");
 const d1201 = daily.find((d) => d.day === "2026-12-01");
