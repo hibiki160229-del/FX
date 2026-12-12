@@ -10,7 +10,11 @@ import { LOT_JPY_NOTIONAL } from "@/lib/paper/broker";
 import { isUsableMark, zoneAwarePnl, type LevelZone } from "@/lib/paper/pnl";
 import {
   fixedOverviewConsistent,
+  groupFixedPnlByTokyoDay,
+  parseTokyoDayKey,
   summarizeFixedPnl,
+  tokyoTodayKey,
+  type FixedPnlDailyTotal,
 } from "@/lib/pnl/fixed-overview";
 import {
   loadFixedPnlLocal,
@@ -18,6 +22,8 @@ import {
   saveFixedPnlLocal,
 } from "@/lib/pnl/fixed-storage";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+
+const WEEKDAY_LABELS = ["日", "月", "火", "水", "木", "金", "土"] as const;
 
 const REF_LOTS = 1;
 
@@ -51,6 +57,37 @@ function yen(n: number) {
   }).format(abs);
   if (v < 0) return `−￥${body}`;
   return `￥${body}`;
+}
+
+/** Compact signed yen for calendar cells: ＋￥ / −￥ */
+function yenSigned(n: number) {
+  if (!Number.isFinite(n) || n === 0) return null;
+  const v = Math.round(n);
+  const abs = Math.abs(v);
+  const body = new Intl.NumberFormat("ja-JP", {
+    maximumFractionDigits: 0,
+  }).format(abs);
+  return v > 0 ? `＋￥${body}` : `−￥${body}`;
+}
+
+function monthLabelJa(y: number, m: number) {
+  return `${y}年${m}月`;
+}
+
+/** Weekday 0=Sun … 6=Sat for a Tokyo calendar Y-M-D (local noon UTC+9). */
+function tokyoWeekday(y: number, m: number, d: number): number {
+  // Asia/Tokyo has no DST; noon JST = 03:00 UTC same calendar day.
+  const utc = Date.UTC(y, m - 1, d, 3, 0, 0);
+  return new Date(utc).getUTCDay();
+}
+
+function daysInMonth(y: number, m: number): number {
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+function shiftMonth(y: number, m: number, delta: number): { y: number; m: number } {
+  const idx = y * 12 + (m - 1) + delta;
+  return { y: Math.floor(idx / 12), m: (idx % 12) + 1 };
 }
 
 function formatWhen(ms: number) {
@@ -115,6 +152,10 @@ export function FixedPnlPanel({
   const pendingTimer = useRef<number | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyPanelId = useId();
+  const calendarId = useId();
+  const [viewMonth, setViewMonth] = useState<{ y: number; m: number } | null>(
+    null,
+  );
 
   const fromMs = Math.max(FIXED_PNL_FROM_MS, wipeEpoch || 0);
 
@@ -247,6 +288,66 @@ export function FixedPnlPanel({
     return merged;
   }, [liveItems, remoteFixed, fromMs]);
 
+  const dailyTotals = useMemo(
+    () => groupFixedPnlByTokyoDay(fixedOverview.items),
+    [fixedOverview.items],
+  );
+
+  const dailyByDay = useMemo(() => {
+    const map = new Map<string, FixedPnlDailyTotal>();
+    for (const d of dailyTotals) map.set(d.day, d);
+    return map;
+  }, [dailyTotals]);
+
+  const todayKey = tokyoTodayKey();
+
+  // Default month: latest activity, else Tokyo today.
+  const defaultMonth = useMemo(() => {
+    if (dailyTotals.length > 0) {
+      const last = dailyTotals[dailyTotals.length - 1];
+      const p = parseTokyoDayKey(last.day);
+      if (p) return { y: p.y, m: p.m };
+    }
+    const today = parseTokyoDayKey(todayKey);
+    if (today) return { y: today.y, m: today.m };
+    return { y: 2026, m: 11 };
+  }, [dailyTotals, todayKey]);
+
+  const activeMonth = viewMonth ?? defaultMonth;
+
+  const calendarCells = useMemo(() => {
+    const { y, m } = activeMonth;
+    const dim = daysInMonth(y, m);
+    const firstWd = tokyoWeekday(y, m, 1);
+    const cells: {
+      key: string;
+      dayNum: number | null;
+      dayKey: string | null;
+      total: FixedPnlDailyTotal | null;
+      isToday: boolean;
+    }[] = [];
+    for (let i = 0; i < firstWd; i++) {
+      cells.push({
+        key: `pad-${i}`,
+        dayNum: null,
+        dayKey: null,
+        total: null,
+        isToday: false,
+      });
+    }
+    for (let d = 1; d <= dim; d++) {
+      const dayKey = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      cells.push({
+        key: dayKey,
+        dayNum: d,
+        dayKey,
+        total: dailyByDay.get(dayKey) ?? null,
+        isToday: dayKey === todayKey,
+      });
+    }
+    return cells;
+  }, [activeMonth, dailyByDay, todayKey]);
+
   const historySummary =
     fixedOverview.items.length === 0
       ? "履歴なし"
@@ -282,7 +383,7 @@ export function FixedPnlPanel({
         利確圏・損切圏ヒットで円建て固定したお知らせシグナル評価です（これ以上の値動きは反映しません。
         参考 {REF_LOTS} lot＝約 {yen(REF_LOTS * LOT_JPY_NOTIONAL)} 想定）。
         2026年11月30日（Asia/Tokyo）以降のシグナルのみ集計します（11/29以前は非表示）。
-        履歴は ＋ で開きます。
+        日次合計は下のカレンダー（Asia/Tokyo）、履歴は ＋ で開きます。
       </p>
 
       <div className="pnl__fixed-summary" role="group" aria-label="固定仮損益サマリー">
@@ -315,6 +416,109 @@ export function FixedPnlPanel({
             {fixedOverview.items.length} 件
           </span>
         </div>
+      </div>
+
+      <div
+        className="pnl__fixed-calendar"
+        role="region"
+        aria-labelledby={calendarId}
+      >
+        <div className="pnl__fixed-calendar-head">
+          <h3 id={calendarId} className="pnl__fixed-calendar-title">
+            日次合計
+            <span className="pnl__fixed-calendar-tz">Asia/Tokyo</span>
+          </h3>
+          <div className="pnl__fixed-calendar-nav">
+            <button
+              type="button"
+              className="pnl__fixed-calendar-nav-btn"
+              aria-label="前の月"
+              onClick={() =>
+                setViewMonth(shiftMonth(activeMonth.y, activeMonth.m, -1))
+              }
+            >
+              ‹
+            </button>
+            <span className="pnl__fixed-calendar-month">
+              {monthLabelJa(activeMonth.y, activeMonth.m)}
+            </span>
+            <button
+              type="button"
+              className="pnl__fixed-calendar-nav-btn"
+              aria-label="次の月"
+              onClick={() =>
+                setViewMonth(shiftMonth(activeMonth.y, activeMonth.m, 1))
+              }
+            >
+              ›
+            </button>
+          </div>
+        </div>
+        <div className="pnl__fixed-calendar-grid" role="grid" aria-label="固定仮損益カレンダー">
+          {WEEKDAY_LABELS.map((w) => (
+            <div key={w} className="pnl__fixed-calendar-wd" role="columnheader">
+              {w}
+            </div>
+          ))}
+          {calendarCells.map((cell) => {
+            if (cell.dayNum == null) {
+              return (
+                <div
+                  key={cell.key}
+                  className="pnl__fixed-calendar-cell is-pad"
+                  role="gridcell"
+                  aria-hidden
+                />
+              );
+            }
+            const profitLabel =
+              cell.total && cell.total.profitSum > 0
+                ? yenSigned(cell.total.profitSum)
+                : null;
+            const lossLabel =
+              cell.total && cell.total.lossSum < 0
+                ? yenSigned(cell.total.lossSum)
+                : null;
+            const netOnly =
+              cell.total &&
+              !profitLabel &&
+              !lossLabel &&
+              cell.total.net === 0 &&
+              cell.total.count > 0;
+            return (
+              <div
+                key={cell.key}
+                className={`pnl__fixed-calendar-cell${cell.isToday ? " is-today" : ""}${cell.total ? " has-data" : ""}`}
+                role="gridcell"
+                aria-label={
+                  cell.total
+                    ? `${cell.dayNum}日 利益 ${yen(cell.total.profitSum)} 損失 ${yen(cell.total.lossSum)} 合計 ${yen(cell.total.net)}`
+                    : `${cell.dayNum}日`
+                }
+              >
+                <span className="pnl__fixed-calendar-daynum">{cell.dayNum}</span>
+                {profitLabel ? (
+                  <span className="pnl__fixed-calendar-amt is-up">
+                    {profitLabel}
+                  </span>
+                ) : null}
+                {lossLabel ? (
+                  <span className="pnl__fixed-calendar-amt is-down">
+                    {lossLabel}
+                  </span>
+                ) : null}
+                {netOnly ? (
+                  <span className="pnl__fixed-calendar-amt">￥0</span>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+        {dailyTotals.length === 0 ? (
+          <p className="pnl__fixed-calendar-empty">
+            日次の固定はまだありません
+          </p>
+        ) : null}
       </div>
 
       {historyOpen ? (

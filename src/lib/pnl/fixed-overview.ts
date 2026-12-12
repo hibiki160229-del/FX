@@ -84,3 +84,82 @@ export function fixedOverviewConsistent(o: FixedPnlOverview): boolean {
     o.flat.every((i) => i.pnl === 0);
   return countOk && sumOk && partsOk;
 }
+
+/** Calendar day key YYYY-MM-DD in Asia/Tokyo. */
+export function tokyoDayKey(ms: number): string {
+  if (!Number.isFinite(ms)) return "";
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Tokyo",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date(ms));
+  } catch {
+    return "";
+  }
+}
+
+export type FixedPnlDailyTotal = {
+  /** YYYY-MM-DD Asia/Tokyo */
+  day: string;
+  profitSum: number;
+  lossSum: number;
+  /** profitSum + lossSum (integer yen) */
+  net: number;
+  count: number;
+};
+
+/**
+ * Bucket notice-side fixed rows by Asia/Tokyo calendar day.
+ * Expects already-summarized items (or any notice-side rows).
+ */
+export function groupFixedPnlByTokyoDay(
+  rows: FixedPnlOverviewRow[],
+): FixedPnlDailyTotal[] {
+  const map = new Map<string, FixedPnlDailyTotal>();
+
+  for (const r of rows) {
+    if (!isNoticeSideFixedKey(r.key, r.kind)) continue;
+    if (!Number.isFinite(r.when)) continue;
+    const day = tokyoDayKey(r.when);
+    if (!day) continue;
+    const pnl = normalizeFixedPnlYen(r.pnl);
+    const cur = map.get(day) ?? {
+      day,
+      profitSum: 0,
+      lossSum: 0,
+      net: 0,
+      count: 0,
+    };
+    if (pnl > 0) cur.profitSum += pnl;
+    else if (pnl < 0) cur.lossSum += pnl;
+    cur.net = cur.profitSum + cur.lossSum;
+    cur.count += 1;
+    map.set(day, cur);
+  }
+
+  return [...map.values()].sort((a, b) => a.day.localeCompare(b.day));
+}
+
+/** Parse YYYY-MM-DD → { y, m, d } (month 1–12). */
+export function parseTokyoDayKey(day: string): {
+  y: number;
+  m: number;
+  d: number;
+} | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (!Number.isFinite(y) || !Number.isFinite(mo) || !Number.isFinite(d)) {
+    return null;
+  }
+  return { y, m: mo, d };
+}
+
+/** Today as YYYY-MM-DD in Asia/Tokyo. */
+export function tokyoTodayKey(nowMs = Date.now()): string {
+  return tokyoDayKey(nowMs);
+}
