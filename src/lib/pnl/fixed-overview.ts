@@ -100,19 +100,54 @@ export function tokyoDayKey(ms: number): string {
   }
 }
 
+/** Parse YYYY-MM-DD → { y, m, d } (month 1–12). */
+export function parseTokyoDayKey(day: string): {
+  y: number;
+  m: number;
+  d: number;
+} | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (!Number.isFinite(y) || !Number.isFinite(mo) || !Number.isFinite(d)) {
+    return null;
+  }
+  return { y, m: mo, d };
+}
+
+/**
+ * Weekday 0=Sun … 6=Sat for a Tokyo calendar Y-M-D.
+ * Asia/Tokyo has no DST; noon JST = 03:00 UTC same calendar day.
+ */
+export function tokyoWeekday(y: number, m: number, d: number): number {
+  const utc = Date.UTC(y, m - 1, d, 3, 0, 0);
+  return new Date(utc).getUTCDay();
+}
+
+/** FX closed Sat/Sun (Asia/Tokyo) — calendar day totals skip these. */
+export function isTokyoWeekendDay(day: string): boolean {
+  const p = parseTokyoDayKey(day);
+  if (!p) return false;
+  const wd = tokyoWeekday(p.y, p.m, p.d);
+  return wd === 0 || wd === 6;
+}
+
 export type FixedPnlDailyTotal = {
-  /** YYYY-MM-DD Asia/Tokyo */
+  /** YYYY-MM-DD Asia/Tokyo (weekday only) */
   day: string;
   profitSum: number;
   lossSum: number;
-  /** profitSum + lossSum (integer yen) */
+  /** profitSum + lossSum (integer yen) — UI shows this alone */
   net: number;
   count: number;
 };
 
 /**
  * Bucket notice-side fixed rows by Asia/Tokyo calendar day.
- * Expects already-summarized items (or any notice-side rows).
+ * Skips Saturday/Sunday (markets closed) so weekend fixes never appear
+ * as daily totals. Expects already-summarized items (or notice-side rows).
  */
 export function groupFixedPnlByTokyoDay(
   rows: FixedPnlOverviewRow[],
@@ -123,7 +158,7 @@ export function groupFixedPnlByTokyoDay(
     if (!isNoticeSideFixedKey(r.key, r.kind)) continue;
     if (!Number.isFinite(r.when)) continue;
     const day = tokyoDayKey(r.when);
-    if (!day) continue;
+    if (!day || isTokyoWeekendDay(day)) continue;
     const pnl = normalizeFixedPnlYen(r.pnl);
     const cur = map.get(day) ?? {
       day,
@@ -140,23 +175,6 @@ export function groupFixedPnlByTokyoDay(
   }
 
   return [...map.values()].sort((a, b) => a.day.localeCompare(b.day));
-}
-
-/** Parse YYYY-MM-DD → { y, m, d } (month 1–12). */
-export function parseTokyoDayKey(day: string): {
-  y: number;
-  m: number;
-  d: number;
-} | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
-  if (!m) return null;
-  const y = Number(m[1]);
-  const mo = Number(m[2]);
-  const d = Number(m[3]);
-  if (!Number.isFinite(y) || !Number.isFinite(mo) || !Number.isFinite(d)) {
-    return null;
-  }
-  return { y, m: mo, d };
 }
 
 /** Today as YYYY-MM-DD in Asia/Tokyo. */

@@ -11,9 +11,11 @@ import { isUsableMark, zoneAwarePnl, type LevelZone } from "@/lib/paper/pnl";
 import {
   fixedOverviewConsistent,
   groupFixedPnlByTokyoDay,
+  isTokyoWeekendDay,
   parseTokyoDayKey,
   summarizeFixedPnl,
   tokyoTodayKey,
+  tokyoWeekday,
   type FixedPnlDailyTotal,
 } from "@/lib/pnl/fixed-overview";
 import {
@@ -59,26 +61,20 @@ function yen(n: number) {
   return `￥${body}`;
 }
 
-/** Compact signed yen for calendar cells: ＋￥ / −￥ */
+/** Compact signed yen for calendar cells: ＋￥ / −￥ / ￥0 */
 function yenSigned(n: number) {
-  if (!Number.isFinite(n) || n === 0) return null;
+  if (!Number.isFinite(n)) return null;
   const v = Math.round(n);
   const abs = Math.abs(v);
   const body = new Intl.NumberFormat("ja-JP", {
     maximumFractionDigits: 0,
   }).format(abs);
+  if (v === 0) return "￥0";
   return v > 0 ? `＋￥${body}` : `−￥${body}`;
 }
 
 function monthLabelJa(y: number, m: number) {
   return `${y}年${m}月`;
-}
-
-/** Weekday 0=Sun … 6=Sat for a Tokyo calendar Y-M-D (local noon UTC+9). */
-function tokyoWeekday(y: number, m: number, d: number): number {
-  // Asia/Tokyo has no DST; noon JST = 03:00 UTC same calendar day.
-  const utc = Date.UTC(y, m - 1, d, 3, 0, 0);
-  return new Date(utc).getUTCDay();
 }
 
 function daysInMonth(y: number, m: number): number {
@@ -325,6 +321,7 @@ export function FixedPnlPanel({
       dayKey: string | null;
       total: FixedPnlDailyTotal | null;
       isToday: boolean;
+      isWeekend: boolean;
     }[] = [];
     for (let i = 0; i < firstWd; i++) {
       cells.push({
@@ -333,16 +330,20 @@ export function FixedPnlPanel({
         dayKey: null,
         total: null,
         isToday: false,
+        isWeekend: false,
       });
     }
     for (let d = 1; d <= dim; d++) {
       const dayKey = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      const weekend = isTokyoWeekendDay(dayKey);
       cells.push({
         key: dayKey,
         dayNum: d,
         dayKey,
-        total: dailyByDay.get(dayKey) ?? null,
+        // Weekends never show a daily total (FX closed Sat/Sun Asia/Tokyo).
+        total: weekend ? null : dailyByDay.get(dayKey) ?? null,
         isToday: dayKey === todayKey,
+        isWeekend: weekend,
       });
     }
     return cells;
@@ -383,7 +384,7 @@ export function FixedPnlPanel({
         利確圏・損切圏ヒットで円建て固定したお知らせシグナル評価です（これ以上の値動きは反映しません。
         参考 {REF_LOTS} lot＝約 {yen(REF_LOTS * LOT_JPY_NOTIONAL)} 想定）。
         2026年11月30日（Asia/Tokyo）以降のシグナルのみ集計します（11/29以前は非表示）。
-        日次合計は下のカレンダー（Asia/Tokyo）、履歴は ＋ で開きます。
+        日次合計は下のカレンダー（Asia/Tokyo・平日のみ／土日休場）、履歴は ＋ で開きます。
       </p>
 
       <div className="pnl__fixed-summary" role="group" aria-label="固定仮損益サマリー">
@@ -471,44 +472,34 @@ export function FixedPnlPanel({
                 />
               );
             }
-            const profitLabel =
-              cell.total && cell.total.profitSum > 0
-                ? yenSigned(cell.total.profitSum)
+            const netLabel =
+              cell.total && cell.total.count > 0
+                ? yenSigned(cell.total.net)
                 : null;
-            const lossLabel =
-              cell.total && cell.total.lossSum < 0
-                ? yenSigned(cell.total.lossSum)
-                : null;
-            const netOnly =
-              cell.total &&
-              !profitLabel &&
-              !lossLabel &&
-              cell.total.net === 0 &&
-              cell.total.count > 0;
+            const netClass =
+              cell.total && cell.total.net > 0
+                ? " is-up"
+                : cell.total && cell.total.net < 0
+                  ? " is-down"
+                  : "";
             return (
               <div
                 key={cell.key}
-                className={`pnl__fixed-calendar-cell${cell.isToday ? " is-today" : ""}${cell.total ? " has-data" : ""}`}
+                className={`pnl__fixed-calendar-cell${cell.isToday ? " is-today" : ""}${cell.isWeekend ? " is-weekend" : ""}${cell.total ? " has-data" : ""}`}
                 role="gridcell"
                 aria-label={
-                  cell.total
-                    ? `${cell.dayNum}日 利益 ${yen(cell.total.profitSum)} 損失 ${yen(cell.total.lossSum)} 合計 ${yen(cell.total.net)}`
-                    : `${cell.dayNum}日`
+                  cell.isWeekend
+                    ? `${cell.dayNum}日 休場`
+                    : cell.total
+                      ? `${cell.dayNum}日 合計 ${yen(cell.total.net)}`
+                      : `${cell.dayNum}日`
                 }
               >
                 <span className="pnl__fixed-calendar-daynum">{cell.dayNum}</span>
-                {profitLabel ? (
-                  <span className="pnl__fixed-calendar-amt is-up">
-                    {profitLabel}
+                {netLabel ? (
+                  <span className={`pnl__fixed-calendar-amt${netClass}`}>
+                    {netLabel}
                   </span>
-                ) : null}
-                {lossLabel ? (
-                  <span className="pnl__fixed-calendar-amt is-down">
-                    {lossLabel}
-                  </span>
-                ) : null}
-                {netOnly ? (
-                  <span className="pnl__fixed-calendar-amt">￥0</span>
                 ) : null}
               </div>
             );
