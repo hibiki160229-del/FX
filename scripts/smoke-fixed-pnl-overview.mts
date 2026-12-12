@@ -6,8 +6,10 @@ import { LOT_JPY_NOTIONAL } from "../src/lib/paper/broker.ts";
 import { pricePnlJpy } from "../src/lib/paper/pnl.ts";
 import {
   fixedOverviewConsistent,
+  groupFixedPnlByTokyoDay,
   normalizeFixedPnlYen,
   summarizeFixedPnl,
+  tokyoDayKey,
 } from "../src/lib/pnl/fixed-overview.ts";
 import {
   clearFixedPnlSnapshots,
@@ -81,6 +83,62 @@ if (mixedScale.profitSum + mixedScale.lossSum !== mixedScale.total) {
 }
 if (normalizeFixedPnlYen(-0) !== 0) {
   throw new Error("normalize must kill -0");
+}
+
+// Asia/Tokyo day bucketing: same UTC instant near midnight can differ by JST day.
+const jstMidnightish = Date.parse("2026-12-01T00:30:00+09:00");
+const prevJstEvening = Date.parse("2026-11-30T23:30:00+09:00");
+if (tokyoDayKey(jstMidnightish) !== "2026-12-01") {
+  throw new Error(`expected 2026-12-01 got ${tokyoDayKey(jstMidnightish)}`);
+}
+if (tokyoDayKey(prevJstEvening) !== "2026-11-30") {
+  throw new Error(`expected 2026-11-30 got ${tokyoDayKey(prevJstEvening)}`);
+}
+
+const daily = groupFixedPnlByTokyoDay([
+  {
+    key: "sig:d1",
+    title: "a",
+    when: prevJstEvening,
+    zone: "tp",
+    pnl: 3_000,
+    kind: "signal",
+  },
+  {
+    key: "sig:d2",
+    title: "b",
+    when: prevJstEvening,
+    zone: "sl",
+    pnl: -1_200,
+    kind: "signal",
+  },
+  {
+    key: "sig:d3",
+    title: "c",
+    when: jstMidnightish,
+    zone: "tp",
+    pnl: 500,
+    kind: "signal",
+  },
+  {
+    key: "pos:skip",
+    title: "skip",
+    when: jstMidnightish,
+    zone: "tp",
+    pnl: 999,
+    kind: "position",
+  },
+]);
+if (daily.length !== 2) {
+  throw new Error(`expected 2 Tokyo days, got ${daily.length}`);
+}
+const d1130 = daily.find((d) => d.day === "2026-11-30");
+const d1201 = daily.find((d) => d.day === "2026-12-01");
+if (!d1130 || d1130.profitSum !== 3_000 || d1130.lossSum !== -1_200 || d1130.net !== 1_800) {
+  throw new Error(`11/30 daily wrong: ${JSON.stringify(d1130)}`);
+}
+if (!d1201 || d1201.net !== 500 || d1201.count !== 1) {
+  throw new Error(`12/01 daily wrong: ${JSON.stringify(d1201)}`);
 }
 
 const now = Date.now();

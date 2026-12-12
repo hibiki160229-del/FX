@@ -2258,6 +2258,159 @@ a {
   }
 }
 
+/* —— 固定仮損益 · 日次カレンダー（Asia/Tokyo） —— */
+.pnl__fixed-calendar {
+  margin: 0 0 0.85rem;
+  padding: 0.55rem 0 0.15rem;
+  border-top: 1px solid rgba(158, 196, 210, 0.12);
+}
+
+.pnl__fixed-calendar-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.45rem 0.85rem;
+  margin-bottom: 0.45rem;
+}
+
+.pnl__fixed-calendar-title {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: rgba(232, 240, 242, 0.78);
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+}
+
+.pnl__fixed-calendar-tz {
+  font-size: 0.68rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: rgba(232, 240, 242, 0.42);
+}
+
+.pnl__fixed-calendar-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.pnl__fixed-calendar-month {
+  min-width: 6.5rem;
+  text-align: center;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  color: rgba(232, 240, 242, 0.72);
+}
+
+.pnl__fixed-calendar-nav-btn {
+  margin: 0;
+  padding: 0.15rem 0.45rem;
+  border: 1px solid rgba(158, 196, 210, 0.22);
+  border-radius: 0.25rem;
+  background: rgba(3, 24, 36, 0.45);
+  color: rgba(196, 168, 110, 0.9);
+  font-size: 1rem;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.pnl__fixed-calendar-nav-btn:hover {
+  border-color: rgba(196, 168, 110, 0.45);
+}
+
+.pnl__fixed-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 1px;
+  border: 1px solid rgba(158, 196, 210, 0.14);
+  background: rgba(158, 196, 210, 0.1);
+}
+
+.pnl__fixed-calendar-wd {
+  padding: 0.28rem 0.15rem;
+  background: rgba(3, 20, 30, 0.72);
+  text-align: center;
+  font-size: 0.65rem;
+  letter-spacing: 0.06em;
+  color: rgba(232, 240, 242, 0.48);
+}
+
+.pnl__fixed-calendar-cell {
+  min-height: 3.6rem;
+  padding: 0.28rem 0.22rem 0.32rem;
+  background: rgba(3, 20, 30, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 0.08rem;
+  align-items: flex-start;
+}
+
+.pnl__fixed-calendar-cell.is-pad {
+  min-height: 3.6rem;
+  background: rgba(3, 20, 30, 0.28);
+}
+
+.pnl__fixed-calendar-cell.is-today {
+  outline: 1px solid rgba(168, 224, 212, 0.45);
+  outline-offset: -1px;
+}
+
+.pnl__fixed-calendar-cell.has-data {
+  background: rgba(8, 28, 38, 0.72);
+}
+
+.pnl__fixed-calendar-daynum {
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  color: rgba(232, 240, 242, 0.55);
+  line-height: 1.2;
+}
+
+.pnl__fixed-calendar-cell.is-today .pnl__fixed-calendar-daynum {
+  color: var(--gold-soft);
+  font-weight: 700;
+}
+
+.pnl__fixed-calendar-amt {
+  font-size: 0.62rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  color: rgba(232, 240, 242, 0.55);
+  word-break: break-all;
+}
+
+.pnl__fixed-calendar-amt.is-up {
+  color: var(--up);
+}
+
+.pnl__fixed-calendar-amt.is-down {
+  color: var(--down);
+}
+
+.pnl__fixed-calendar-empty {
+  margin: 0.45rem 0 0;
+  font-size: 0.75rem;
+  color: rgba(232, 240, 242, 0.42);
+}
+
+@media (max-width: 640px) {
+  .pnl__fixed-calendar-cell {
+    min-height: 3.2rem;
+    padding: 0.2rem 0.12rem 0.25rem;
+  }
+
+  .pnl__fixed-calendar-amt {
+    font-size: 0.55rem;
+  }
+}
+
 .pnl__freeze-banner {
   margin: 0 0 0.75rem;
   padding: 0.55rem 0.7rem;
