@@ -10,6 +10,7 @@ import {
   type FixedPnlRemoteRow,
 } from "@/components/FixedPnlPanel";
 import { NoticeFeed } from "@/components/NoticeFeed";
+import { LiveBrokerSettings } from "@/components/LiveBrokerSettings";
 import { PushEnable } from "@/components/PushEnable";
 import { SignalHints } from "@/components/SignalHints";
 import { SignalPnlPanel } from "@/components/SignalPnlPanel";
@@ -719,6 +720,8 @@ export function TradingDesk({ initial }: Props) {
       </div>
 
       <PushEnable watcherAt={watcherAt} />
+
+      <LiveBrokerSettings />
 
       <CollapsibleSection
         id="desk-meta"

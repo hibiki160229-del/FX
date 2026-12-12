@@ -326,7 +326,8 @@ a {
 #fixed-pnl,
 #pnl-tracker,
 #signal-hints,
-#push-enable {
+#push-enable,
+#live-broker {
   scroll-margin-top: 4.5rem;
 }
 
@@ -2733,6 +2734,138 @@ a {
     color: #02120e;
     box-shadow: 0 0 0 1px rgba(168, 224, 212, 0.35);
   }
+}
+
+/* —— Live broker settings (本口座・発注オフ) —— */
+.broker-badge {
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  padding: 0.15rem 0.45rem;
+  border: 1px solid rgba(158, 196, 210, 0.28);
+  color: rgba(232, 240, 242, 0.72);
+}
+
+.broker-badge--off {
+  border-color: rgba(232, 196, 120, 0.45);
+  color: var(--gold-soft, #e8c478);
+}
+
+.broker-badge--on {
+  border-color: rgba(62, 207, 142, 0.45);
+  color: var(--up, #3ecf8e);
+}
+
+.broker-settings__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+  gap: 0.75rem 1rem;
+  margin: 0 0 1rem;
+}
+
+.broker-settings__grid > div {
+  margin: 0;
+}
+
+.broker-settings__grid dt {
+  margin: 0 0 0.2rem;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  color: rgba(232, 240, 242, 0.45);
+}
+
+.broker-settings__grid dd {
+  margin: 0;
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.broker-settings__mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.02em;
+}
+
+.broker-settings__tone--ok {
+  color: var(--up, #3ecf8e);
+}
+
+.broker-settings__tone--warn {
+  color: var(--gold-soft, #e8c478);
+}
+
+.broker-settings__tone--bad {
+  color: #f07878;
+}
+
+.broker-settings__tone--idle {
+  color: rgba(232, 240, 242, 0.55);
+}
+
+.broker-settings__auto {
+  margin: 0 0 1rem;
+  padding: 0.75rem 0;
+  border-top: 1px solid rgba(158, 196, 210, 0.12);
+  border-bottom: 1px solid rgba(158, 196, 210, 0.12);
+}
+
+.broker-settings__switch {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-size: 0.92rem;
+  cursor: not-allowed;
+  opacity: 0.85;
+}
+
+.broker-settings__switch input {
+  accent-color: rgba(158, 196, 210, 0.55);
+}
+
+.broker-settings__auto-note {
+  margin: 0.45rem 0 0;
+  font-size: 0.8rem;
+  line-height: 1.55;
+  color: rgba(232, 240, 242, 0.55);
+}
+
+.broker-settings__howto,
+.broker-settings__ready {
+  margin: 0 0 0.85rem;
+  font-size: 0.82rem;
+  line-height: 1.6;
+  color: rgba(232, 240, 242, 0.62);
+}
+
+.broker-settings__howto ol {
+  margin: 0.5rem 0 0;
+  padding-left: 1.2rem;
+}
+
+.broker-settings__howto li {
+  margin: 0.25rem 0;
+}
+
+.broker-settings__howto a {
+  color: var(--gold-soft, #e8c478);
+  text-underline-offset: 0.15em;
+}
+
+.broker-settings__howto code {
+  font-size: 0.78em;
+  padding: 0.05rem 0.3rem;
+  border: 1px solid rgba(158, 196, 210, 0.22);
+  border-radius: 0.2rem;
+}
+
+.broker-settings__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.broker-settings__error {
+  margin: 0 0 0.75rem;
+  font-size: 0.84rem;
+  color: var(--gold, #e8c478);
 }
 
 @media (prefers-reduced-motion: reduce) {

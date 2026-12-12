@@ -42,9 +42,22 @@ Cursor の App Secrets に同名を bind してから republish。**チャット
 | `OANDA_API_TOKEN` | Practice 用 Personal Access Token（任意） |
 | `OANDA_ACCOUNT_ID` | Practice 口座 ID（任意） |
 
-Cursor クライアントまたは [Secrets 設定](https://cursor.com/dashboard) で追加可能。**チャットにトークンを貼らないでください。**
+Cursor クライアントまたは [App Secrets](https://cursor.com/dashboard/apps/security/secrets) で追加可能。**チャットにトークンを貼らないでください。**
 
 未設定でも Yahoo ライブでそのまま動作します。
+
+## OANDA 本口座（接続準備・自動発注オフ）
+
+実資金の **本口座** 接続設定のみ。デスクの「本口座設定」で状態確認できます。**自動売買トグルはロックオフ**で、このパスでは注文 API を呼びません。
+
+| 名前 | 内容 |
+|------|------|
+| `OANDA_LIVE_API_TOKEN` | fxTrade **live** Personal Access Token |
+| `OANDA_LIVE_ACCOUNT_ID` | 本口座 ID |
+| `LIVE_BUDGET_JPY` | 予算目安（任意・非シークレット、既定 `200000`） |
+| `LIVE_LOT_JPY` | 1ロット換算円（任意・非シークレット、既定 `30000`） |
+
+Practice 用の `OANDA_API_TOKEN` / `OANDA_ACCOUNT_ID` とは別です。App Secrets に bind 後、値が入れば接続プローブ（口座 summary の読み取り）が動きます。残高などの機微値は公開 JSON に出しません。
 
 ## データ鮮度
 
@@ -73,6 +86,7 @@ Cursor クライアントまたは [Secrets 設定](https://cursor.com/dashboard
 | `GET /api/signals/recent` | サーバー監視のお知らせ + 固定/浮動仮損益 |
 | `POST /api/signals/tick` | シグナル監視 keepalive（`mtmOnly` で浮動/固定 PnL のみ） |
 | `GET`/`PUT /api/paper` | レガシー耐久ペーパー口座（UI 非表示・新規自動発注なし） |
+| `GET /api/broker/status` | 本口座接続準備（読み取りプローブ・`ordersEnabled: false`） |
 | `instrumentation.ts` → `startSignalWatcher()` | 約1分周期のシグナル監視＋お知らせ＋TP/SL 固定仮損益／約15秒周期のシグナル仮損益 MTM（稼働中） |
 
 ### Web Push（任意・推奨）
@@ -138,6 +152,6 @@ Privileged routes (`/api/analyze`, `/api/analysis/tick`, `/api/signals/tick`, `/
 
 ## スコープ外（v1）
 
-- ライブブローカー / 実資金 / 自動発注 / ペーパー取引 UI
+- 実資金の**自動発注**（本口座の接続準備のみ実装・トグルはオフ固定）
+- ペーパー取引 UI
 - マルチペア
-- OANDA 本番（fxTrade）エンドポイント
