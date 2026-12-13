@@ -1,4 +1,5 @@
 import { DEFAULT_RULE_SET, type SignalRuleSet } from "@/lib/signals";
+import { mergeAutoPromote } from "./promote";
 import type { AnalysisRunResult } from "./types";
 
 export type LoopRunState = "idle" | "running" | "ok" | "error";
@@ -93,11 +94,13 @@ export function finishRunOk(
   store.runningSince = null;
   store.lastError = null;
   if (opts.autoPromote) {
-    store.activeRuleSet = structuredClone(result.suggestedRuleSet);
+    // Merge into the live set: adopt passers, demote only on fail evidence.
+    // Do not replace with suggestedRuleSet — that disabled every non-winner
+    // and wiped user-adopted stickies on each ~5m cycle.
+    const merged = mergeAutoPromote(store.activeRuleSet, result.ranked);
+    store.activeRuleSet = structuredClone(merged.next);
     store.autoPromoted = true;
-    store.promotedCount = result.suggestedRuleSet.rules.filter(
-      (r) => r.enabled,
-    ).length;
+    store.promotedCount = merged.promotedCount;
   }
 }
 

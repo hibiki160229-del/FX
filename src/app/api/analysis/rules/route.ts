@@ -1,0 +1,70 @@
+import {
+  clientKeyFromRequest,
+  takeRateLimit,
+} from "@/lib/analysis/rate-limit";
+import {
+  getLoopSnapshot,
+  setActiveRuleSet,
+} from "@/lib/analysis/server-store";
+import { isRuleSet } from "@/lib/analysis/storage";
+import { NextResponse } from "next/server";
+
+export const dynamic = "force-dynamic";
+
+const LIMIT = 60;
+const WINDOW_MS = 60_000;
+
+/**
+ * PUT /api/analysis/rules — sync desk rule set (user adopt / pack apply).
+ * Rate-limited like paper PUT; keeps server activeRuleSet aligned with the
+ * open desk so always-on merge does not drop stickies that only lived in
+ * localStorage.
+ */
+export async function PUT(req: Request) {
+  try {
+    const rl = takeRateLimit(
+      `analysis-rules:${clientKeyFromRequest(req)}`,
+      LIMIT,
+      WINDOW_MS,
+    );
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "rate_limited" },
+        {
+          status: 429,
+          headers: {
+            "Retry-After": String(Math.ceil(rl.retryAfterMs / 1000) || 1),
+          },
+        },
+      );
+    }
+
+    const body = (await req.json()) as { ruleSet?: unknown };
+    if (!isRuleSet(body.ruleSet)) {
+      return NextResponse.json({ error: "invalid_rule_set" }, { status: 400 });
+    }
+
+    setActiveRuleSet(body.ruleSet);
+    const snapshot = getLoopSnapshot();
+    return NextResponse.json({
+      ok: true,
+      activeRuleSet: snapshot.activeRuleSet,
+      promotedCount: snapshot.activeRuleSet.rules.filter((r) => r.enabled)
+        .length,
+      asOf: Date.now(),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "rules_put_failed";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function GET() {
+  const snapshot = getLoopSnapshot();
+  return NextResponse.json({
+    ok: true,
+    activeRuleSet: snapshot.activeRuleSet,
+    promotedCount: snapshot.promotedCount,
+    asOf: snapshot.asOf,
+  });
+}

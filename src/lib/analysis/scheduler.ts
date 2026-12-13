@@ -99,6 +99,10 @@ export async function tickAnalysis(
       interval: opts.interval ?? DEFAULT_ANALYSIS_INTERVAL,
       includeWeb: opts.includeWeb !== false,
       maxCandidates: DEFAULT_MAX_CANDIDATES,
+      // Re-BT current live rules so demote has exact-params evidence.
+      // finishRunOk merges against store.activeRuleSet at completion time
+      // so a concurrent user adopt is not wiped.
+      activeRuleSet: store.activeRuleSet,
     });
     const nextRunAt = Date.now() + ANALYSIS_INTERVAL_MS;
     finishRunOk(result, { autoPromote, nextRunAt }, store);

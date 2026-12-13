@@ -1,6 +1,5 @@
 import { fetchUsdJpyOhlcv } from "@/lib/data/fetch-ohlcv";
 import {
-  DEFAULT_RULE_SET,
   getRuleSetForInterval,
   type RuleDefinition,
   type RuleId,
@@ -8,6 +7,7 @@ import {
 } from "@/lib/signals";
 import { backtestRule } from "./backtest";
 import { extractWebCandidates } from "./extract";
+import { activeRuleCandidates } from "./promote";
 import { checkFloors, compositeScore } from "./score";
 import { searchCandidates } from "./search";
 import { dedupe, seedCandidates } from "./seeds";
@@ -28,6 +28,8 @@ export type PipelineOptions = {
   maxCandidates?: number;
   includeWeb?: boolean;
   includeYoutube?: boolean;
+  /** Live desk rules — prepended so re-BT can demote failures. */
+  activeRuleSet?: SignalRuleSet;
 };
 
 function buildSuggestedRuleSet(
@@ -100,7 +102,10 @@ export async function runAutoAnalysis(
 
   const yt = includeYoutube ? youtubeCandidates() : [];
 
+  // Live-active first so demote-on-fail always has exact-params evidence
+  // even when the search grid is capped.
   const pool = dedupe([
+    ...activeRuleCandidates(opts.activeRuleSet),
     ...seedCandidates(),
     ...searchCandidates(),
     ...web.candidates,
