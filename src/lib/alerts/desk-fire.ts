@@ -1,5 +1,5 @@
 import { evaluateSignals, getRuleSetForInterval } from "@/lib/signals";
-import type { SignalRuleSet } from "@/lib/signals";
+import type { RuleId, SignalRuleSet } from "@/lib/signals";
 import type { LiveQuote } from "@/lib/providers/types";
 import {
   barsForLiveEval,
@@ -8,6 +8,7 @@ import {
 import { DESK_OHLCV_INTERVAL } from "@/lib/realtime/config";
 import type { OhlcvBar, SignalHint } from "@/lib/types";
 import { buildEntryAlerts } from "./entry";
+import type { RuleBtSnapshot } from "./opposite";
 import type { EntryAlert } from "./types";
 
 /**
@@ -36,6 +37,8 @@ export function evaluateDeskEntryFire(opts: {
   interval?: string;
   ruleSet?: SignalRuleSet;
   mark?: number;
+  /** Latest analysis BT table — opposite-side pick uses WR → return → score. */
+  ruleBtLookup?: ReadonlyMap<RuleId, RuleBtSnapshot>;
 }): DeskFireResult {
   const interval = opts.interval ?? DESK_OHLCV_INTERVAL;
   const barSec = intervalBarSeconds(interval);
@@ -52,12 +55,15 @@ export function evaluateDeskEntryFire(opts: {
   const tip = bars[bars.length - 1];
   const tipRange = tip ? tip.high - tip.low : 0;
   const tipFlat = !tip || tipRange < 1e-9;
+  const ruleBtLookup = opts.ruleBtLookup;
 
   const tipOnly = buildEntryAlerts(hints, bars, mark, {
     allowClosedBarConfirm: false,
+    ruleBtLookup,
   });
   const alerts = buildEntryAlerts(hints, bars, mark, {
     allowClosedBarConfirm: true,
+    ruleBtLookup,
   });
 
   return {

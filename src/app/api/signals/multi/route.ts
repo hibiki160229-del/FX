@@ -2,7 +2,13 @@ import {
   clientKeyFromRequest,
   takeRateLimit,
 } from "@/lib/analysis/rate-limit";
-import { buildEntryAlerts, type EntryAlert } from "@/lib/alerts";
+import {
+  buildEntryAlerts,
+  buildRuleBtLookup,
+  resolveOppositeEntryAlerts,
+  type EntryAlert,
+} from "@/lib/alerts";
+import { getAnalysisStore } from "@/lib/analysis/server-store";
 import { resolveLiveQuote } from "@/lib/providers";
 import {
   barsForLiveEval,
@@ -40,6 +46,11 @@ export async function GET(req: Request) {
       list.push(h);
       byInterval.set(k, list);
     }
+    const store = getAnalysisStore();
+    const ruleBtLookup =
+      store.lastResult?.ranked && store.lastResult.ranked.length > 0
+        ? buildRuleBtLookup(store.lastResult.ranked, store.activeRuleSet)
+        : undefined;
     for (const [interval, tfHints] of byInterval) {
       const pack = series.find((s) => s.interval === interval);
       if (!pack) continue;
@@ -54,7 +65,9 @@ export async function GET(req: Request) {
         quote && Number.isFinite(quote.mid) && quote.mid > 0
           ? quote.mid
           : (bars[bars.length - 1]?.close ?? 0);
-      alerts.push(...buildEntryAlerts(tfHints, bars, mark));
+      alerts.push(
+        ...buildEntryAlerts(tfHints, bars, mark, { ruleBtLookup }),
+      );
     }
 
     return NextResponse.json({
@@ -66,7 +79,8 @@ export async function GET(req: Request) {
         source: s.source,
       })),
       hints,
-      alerts,
+      // Multi-TF merge can otherwise surface buy+sell together.
+      alerts: resolveOppositeEntryAlerts(alerts, { ruleBtLookup }),
     });
   } catch (e) {
     return NextResponse.json(

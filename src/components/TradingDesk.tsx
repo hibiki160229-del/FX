@@ -15,10 +15,13 @@ import { PushEnable } from "@/components/PushEnable";
 import { SignalHints } from "@/components/SignalHints";
 import { SignalPnlPanel } from "@/components/SignalPnlPanel";
 import {
+  buildRuleBtLookup,
   evaluateDeskEntryFire,
+  resolveOppositeEntryAlerts,
+  sidesBlockedByOpenFloats,
   type EntryAlert,
 } from "@/lib/alerts";
-import { loadSignalRuleSet } from "@/lib/analysis";
+import { loadLastAnalysis, loadSignalRuleSet } from "@/lib/analysis";
 import type { OhlcvPayload } from "@/lib/data/fetch-ohlcv";
 import type { LiveQuote, ProviderStatus } from "@/lib/providers/types";
 import { fetchApiJson } from "@/lib/client/api-json";
@@ -339,6 +342,12 @@ export function TradingDesk({ initial }: Props) {
     return () => window.clearInterval(id);
   }, []);
 
+  const ruleBtLookup = useMemo(() => {
+    const last = loadLastAnalysis();
+    if (!last?.ranked?.length) return undefined;
+    return buildRuleBtLookup(last.ranked, ruleSet);
+  }, [ruleSet]);
+
   // Same helper as closed keepalive densify (`tickDesk1mFire`).
   const deskFire = useMemo(
     () =>
@@ -347,8 +356,9 @@ export function TradingDesk({ initial }: Props) {
         quote: liveQuote,
         interval: payload.interval || DESK_OHLCV_INTERVAL,
         ruleSet,
+        ruleBtLookup,
       }),
-    [payload.bars, payload.interval, liveQuote, ruleSet],
+    [payload.bars, payload.interval, liveQuote, ruleSet, ruleBtLookup],
   );
   const liveBars = deskFire.bars;
 
@@ -392,6 +402,7 @@ export function TradingDesk({ initial }: Props) {
   const chartEntryAlerts = deskFire.alerts;
   const entryAlerts = useMemo(() => {
     const seen = new Set(chartEntryAlerts.map((a) => a.id));
+    // Desk 1m path first (sticky/shared fire), then multi-TF extras.
     const merged = [...chartEntryAlerts];
     for (const a of multiTfAlerts) {
       if (!seen.has(a.id)) {
@@ -399,8 +410,14 @@ export function TradingDesk({ initial }: Props) {
         merged.push(a);
       }
     }
-    return merged;
-  }, [chartEntryAlerts, multiTfAlerts]);
+    const blockedSides = sidesBlockedByOpenFloats(
+      remoteFloating?.signals ?? [],
+    );
+    return resolveOppositeEntryAlerts(merged, {
+      blockedSides,
+      ruleBtLookup,
+    });
+  }, [chartEntryAlerts, multiTfAlerts, remoteFloating, ruleBtLookup]);
   const bias = latestBias(hints);
   const chartBars = useMemo(() => {
     if (liveBars.length <= DESK_CHART_MAX_BARS) return liveBars;
