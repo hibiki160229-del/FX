@@ -1,10 +1,15 @@
 import {
   buildEntryAlerts,
+  buildRuleBtLookup,
   evaluateDeskEntryFire,
   ENTRY_ALERT_COOLDOWN_MS,
+  resolveOppositeEntryAlerts,
+  sidesBlockedByOpenFloats,
   type EntryAlert,
+  type RuleBtSnapshot,
 } from "@/lib/alerts";
 import { getAnalysisStore } from "@/lib/analysis/server-store";
+import type { RuleId } from "@/lib/signals";
 import { fetchUsdJpyOhlcv } from "@/lib/data/fetch-ohlcv";
 import {
   tickPaperManagement,
@@ -24,6 +29,7 @@ import {
   getRuleSetForInterval,
   type MultiTfBars,
 } from "@/lib/signals";
+import { loadFloatingPnlState } from "./floating-pnl-store";
 import { sendPushToAll } from "./send";
 import {
   canAnnounceServer,
@@ -156,59 +162,76 @@ type AnnounceStats = {
 
 /**
  * Persist + push entry alerts (shared by full multi-TF and dense 1m paths).
+ * Same-tick buy+sell and alerts opposite an open float are collapsed first.
  */
 async function announceAlerts(
   alertsByInterval: Array<{ interval: string; alerts: EntryAlert[] }>,
 ): Promise<AnnounceStats> {
   const existingNotices = await listServerNotices();
+  const floating = await loadFloatingPnlState();
+  const blockedSides = sidesBlockedByOpenFloats(floating?.signals ?? []);
+  const flat = alertsByInterval.flatMap(({ interval, alerts }) =>
+    alerts.map((alert) => ({ interval, alert })),
+  );
+  const resolved = resolveOppositeEntryAlerts(
+    flat.map((row) => row.alert),
+    { blockedSides, ruleBtLookup: deskRuleBtLookup() },
+  );
+  const keepIds = new Set(resolved.map((a) => a.id));
+  const candidates = flat.filter((row) => keepIds.has(row.alert.id));
+
   const knownIds = new Set(existingNotices.map((n) => n.id));
   const now = Date.now();
   let fired = 0;
   let pushed = 0;
-  let alertsBuilt = 0;
+  const alertsBuilt = resolved.length;
 
-  for (const { interval, alerts } of alertsByInterval) {
-    alertsBuilt += alerts.length;
-    for (const alert of alerts) {
-      const sideKey = `side:${interval}:${alert.side}`;
-      const alertKey = `${interval}:${alert.id}`;
+  // One winning side for this tick — also block the opposite after first fire
+  // so multi-interval batches cannot reintroduce the other direction.
+  let firedSide: EntryAlert["side"] | null = null;
 
-      if (knownIds.has(alert.id) || (await hasServerNotice(alert.id))) {
-        knownIds.add(alert.id);
-        continue;
-      }
-      if (recentSideAnnounced(existingNotices, alert.side, now)) continue;
-      if (!canAnnounceServer(alertKey) || !canAnnounceServer(sideKey)) continue;
-      markAnnouncedServer(alertKey);
-      markAnnouncedServer(sideKey);
+  for (const { interval, alert } of candidates) {
+    if (firedSide && alert.side !== firedSide) continue;
 
-      // Entry moment with app closed: durable notice + push (no paper fill).
-      await prependServerNotice(alert);
+    const sideKey = `side:${interval}:${alert.side}`;
+    const alertKey = `${interval}:${alert.id}`;
+
+    if (knownIds.has(alert.id) || (await hasServerNotice(alert.id))) {
       knownIds.add(alert.id);
-      existingNotices.unshift({
-        id: alert.id,
-        side: alert.side,
-        labelJa: alert.labelJa,
-        title: alert.title,
-        entryPrice: alert.entryPrice,
-        takeProfit: alert.takeProfit,
-        stopLoss: alert.stopLoss,
-        rewardR: alert.rewardR,
-        strength: alert.strength,
-        reasons: alert.reasons,
-        at: alert.at,
-        receivedAt: now,
-      });
-      fired += 1;
-
-      const result = await sendPushToAll({
-        title: `マネーゲーム — ${alert.labelJa}エントリー（${interval}）`,
-        body: `入 ${alert.entryPrice.toFixed(3)} / 利確 ${alert.takeProfit.toFixed(3)} / 損切 ${alert.stopLoss.toFixed(3)}（${alert.rewardR}R）`,
-        url: "/#notices",
-        tag: alertKey,
-      });
-      pushed += result.sent;
+      continue;
     }
+    if (recentSideAnnounced(existingNotices, alert.side, now)) continue;
+    if (!canAnnounceServer(alertKey) || !canAnnounceServer(sideKey)) continue;
+    markAnnouncedServer(alertKey);
+    markAnnouncedServer(sideKey);
+
+    // Entry moment with app closed: durable notice + push (no paper fill).
+    await prependServerNotice(alert);
+    knownIds.add(alert.id);
+    existingNotices.unshift({
+      id: alert.id,
+      side: alert.side,
+      labelJa: alert.labelJa,
+      title: alert.title,
+      entryPrice: alert.entryPrice,
+      takeProfit: alert.takeProfit,
+      stopLoss: alert.stopLoss,
+      rewardR: alert.rewardR,
+      strength: alert.strength,
+      reasons: alert.reasons,
+      at: alert.at,
+      receivedAt: now,
+    });
+    fired += 1;
+    firedSide = alert.side;
+
+    const result = await sendPushToAll({
+      title: `マネーゲーム — ${alert.labelJa}エントリー（${interval}）`,
+      body: `入 ${alert.entryPrice.toFixed(3)} / 利確 ${alert.takeProfit.toFixed(3)} / 損切 ${alert.stopLoss.toFixed(3)}（${alert.rewardR}R）`,
+      url: "/#notices",
+      tag: alertKey,
+    });
+    pushed += result.sent;
   }
 
   return { fired, pushed, hintsSeen: 0, alertsBuilt };
@@ -219,6 +242,14 @@ function desk1mRuleSet() {
   const store = getAnalysisStore();
   if (store.promotedCount > 0) return store.activeRuleSet;
   return getRuleSetForInterval(DESK_OHLCV_INTERVAL);
+}
+
+/** Latest BT ranking for opposite-side WR → return → score picks. */
+function deskRuleBtLookup(): Map<RuleId, RuleBtSnapshot> | undefined {
+  const store = getAnalysisStore();
+  const ranked = store.lastResult?.ranked;
+  if (!ranked || ranked.length === 0) return undefined;
+  return buildRuleBtLookup(ranked, store.activeRuleSet);
 }
 
 type Desk1mFireResult = AnnounceStats & {
@@ -255,11 +286,13 @@ async function tickDesk1mFire(): Promise<Desk1mFireResult> {
   if (payload.bars.length < 40) return empty();
 
   const quote = await resolveLiveQuote();
+  const ruleSet = desk1mRuleSet();
   const fire = evaluateDeskEntryFire({
     bars: payload.bars,
     quote,
     interval: DESK_OHLCV_INTERVAL,
-    ruleSet: desk1mRuleSet(),
+    ruleSet,
+    ruleBtLookup: deskRuleBtLookup(),
   });
   if (fire.bars.length < 40) return empty();
 
@@ -340,6 +373,7 @@ export async function tickSignalWatch(): Promise<SignalTickResult> {
         interval,
         alerts: buildEntryAlerts(tfHints, bars, mark, {
           allowClosedBarConfirm: true,
+          ruleBtLookup: deskRuleBtLookup(),
         }),
       });
     }

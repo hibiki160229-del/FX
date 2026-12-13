@@ -10,6 +10,18 @@ export {
   shouldAnnounce,
   shouldAnnounceSide,
 } from "./cooldown";
+export {
+  btSnapshotForAlert,
+  buildRuleBtLookup,
+  preferEntryAlert,
+  resolveOppositeEntryAlerts,
+  sidesBlockedByOpenFloats,
+  stickyRankFromHintOrder,
+  type OpenFloatSideRow,
+  type PreferEntryAlertOpts,
+  type RuleBtSnapshot,
+} from "./opposite";
+export { baseSignalId, ruleIdFromSignalId } from "./signal-rule-map";
 export type {
   EntryAlert,
   EntrySide,

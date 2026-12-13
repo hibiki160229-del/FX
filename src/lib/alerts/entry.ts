@@ -1,5 +1,12 @@
+import type { RuleId } from "@/lib/signals";
 import type { OhlcvBar, SignalHint } from "@/lib/types";
 import { computeRiskLevels } from "./levels";
+import {
+  btSnapshotForAlert,
+  preferEntryAlert,
+  stickyRankFromHintOrder,
+  type RuleBtSnapshot,
+} from "./opposite";
 import {
   MIN_ENTRY_STRENGTH,
   type EntryAlert,
@@ -151,12 +158,17 @@ export type BuildEntryAlertsOpts = {
    * confirms with SSE-painted range.
    */
   allowClosedBarConfirm?: boolean;
+  /**
+   * BT metrics for firing rules — when both sides confirm, keep the higher
+   * WR (then return, then score).
+   */
+  ruleBtLookup?: ReadonlyMap<RuleId, RuleBtSnapshot>;
 };
 
 /**
  * Build clear buy/sell entry alerts from active signal hints + mark price.
- * Prefers a single dominant side; if both fire, keeps the stronger one
- * and only includes the other when within 0.08 strength.
+ * Never emits both sides at once — same-time buy+sell leaves one side losing.
+ * Keep at most one: higher BT WR → return → score; else strength / sticky.
  */
 export function buildEntryAlerts(
   hints: SignalHint[],
@@ -182,13 +194,16 @@ export function buildEntryAlerts(
   if (long && !short) return [long];
   if (short && !long) return [short];
 
-  // Both sides — prefer stronger; show both only if nearly tied
-  const a = long!;
-  const b = short!;
-  if (Math.abs(a.strength - b.strength) < 0.08) {
-    return [a, b].sort((x, y) => y.strength - x.strength);
-  }
-  return [a.strength >= b.strength ? a : b];
+  const lookup = opts?.ruleBtLookup;
+  const stickyRank = stickyRankFromHintOrder(hints.map((h) => h.id));
+  return [
+    preferEntryAlert(long!, short!, {
+      stickyRank,
+      btForAlert: lookup
+        ? (alert) => btSnapshotForAlert(alert, lookup)
+        : undefined,
+    }),
+  ];
 }
 
 /** Levels for an open paper position at its own entry (TP/SL hints). */

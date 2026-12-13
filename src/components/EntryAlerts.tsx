@@ -128,7 +128,7 @@ export function EntryAlerts({ alerts, onAnnounce }: Props) {
         {!primary ? (
           <div className="entry-banner__idle entry-banner__idle--compact">
             <span className="entry-banner__kicker">いまのシグナル</span>
-            <p>買い／売りタイミング待ち</p>
+            <p>買い／売りタイミング待ち（同時の両建て通知は出しません）</p>
           </div>
         ) : (
           <article className="entry-banner__card entry-banner__card--compact">
