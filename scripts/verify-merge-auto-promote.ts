@@ -3,7 +3,12 @@
  * Run: npx tsx scripts/verify-merge-auto-promote.ts
  */
 import { DEFAULT_RULE_SET } from "../src/lib/signals/definitions";
-import { mergeAutoPromote } from "../src/lib/analysis/promote";
+import {
+  defaultCandidateSelection,
+  isLiveCandidate,
+  matchingLiveCandidateIds,
+  mergeAutoPromote,
+} from "../src/lib/analysis/promote";
 import type { RankedCandidate } from "../src/lib/analysis/types";
 
 function cand(
@@ -117,6 +122,42 @@ ma.enabled = false;
     next.rules.find((r) => r.id === "ema_cross")!.enabled,
     "ema adopted",
   );
+}
+
+// 5) UI selection reflects sticky live rules, not only top-5 passers
+{
+  const ranked = [
+    cand({
+      id: "bb-live",
+      ruleId: "bb_touch",
+      params: bb.params,
+      passed: true,
+      score: 0.5,
+    }),
+    cand({
+      id: "rsi-other",
+      ruleId: "rsi_reversal",
+      params: { period: 7, oversold: 20, overbought: 80 },
+      passed: true,
+      score: 0.9,
+    }),
+    cand({
+      id: "ma-pass",
+      ruleId: "ma_cross",
+      params: { fast: 10, slow: 30 },
+      passed: true,
+      score: 0.8,
+    }),
+  ];
+  // Live: bb enabled with exact params; rsi enabled but different params
+  assert(isLiveCandidate(ranked[0]!, base), "bb candidate is live");
+  assert(!isLiveCandidate(ranked[1]!, base), "other rsi params not live");
+  const liveIds = matchingLiveCandidateIds(ranked, base);
+  assert(liveIds.has("bb-live"), "bb-live in matching set");
+  assert(!liveIds.has("rsi-other"), "mismatched rsi params excluded");
+  const sel = defaultCandidateSelection(ranked, base);
+  assert(sel.has("bb-live"), "default selection keeps sticky live");
+  assert(!sel.has("ma-pass"), "does not fall back to top passers when live hits exist");
 }
 
 console.log("verify-merge-auto-promote: ok");

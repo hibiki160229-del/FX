@@ -900,8 +900,17 @@ a {
   border-color: rgba(62, 207, 142, 0.4);
 }
 
+.auto__badge--live {
+  color: var(--gold);
+  border-color: rgba(212, 175, 55, 0.45);
+}
+
 .auto__badge--ng {
   color: rgba(232, 240, 242, 0.45);
+}
+
+.auto__row.is-live {
+  opacity: 1;
 }
 
 .auto__note {

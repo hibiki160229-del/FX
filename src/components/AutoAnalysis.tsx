@@ -4,7 +4,10 @@ import {
   ANALYSIS_INTERVAL_MS,
   ANALYSIS_KEEPALIVE_MS,
   ANALYSIS_STATUS_POLL_MS,
+  defaultCandidateSelection,
+  isLiveCandidate,
   loadLastAnalysis,
+  matchingLiveCandidateIds,
   promoteCandidates,
   promoteSuggested,
   saveLastAnalysis,
@@ -88,6 +91,8 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
   const [flash, setFlash] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const appliedAsOf = useRef<number | null>(null);
+  /** Only re-seed checkboxes when the analysis result identity changes. */
+  const selectedAsOf = useRef<number | null>(null);
   const ruleSetRef = useRef(ruleSet);
   const onRuleSetChangeRef = useRef(onRuleSetChange);
 
@@ -121,26 +126,30 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
       if (analysis) {
         setResult(analysis);
         saveLastAnalysis(analysis);
-        const auto = new Set(
-          analysis.ranked.filter((r) => r.passed).slice(0, 5).map((r) => r.id),
-        );
-        setSelected(auto);
       }
 
+      let liveRules = ruleSetRef.current;
       if (
         snapshot.autoPromoted &&
         snapshot.asOf != null &&
         snapshot.asOf !== appliedAsOf.current
       ) {
-        const next = snapshot.activeRuleSet;
-        if (!ruleSetsEqual(next, ruleSetRef.current)) {
-          saveSignalRuleSet(next);
-          onRuleSetChangeRef.current(next);
+        liveRules = snapshot.activeRuleSet;
+        if (!ruleSetsEqual(liveRules, ruleSetRef.current)) {
+          saveSignalRuleSet(liveRules);
+          onRuleSetChangeRef.current(liveRules);
           showFlash(
             `常時分析がルールを更新 — ${snapshot.promotedCount} 件有効`,
           );
         }
         appliedAsOf.current = snapshot.asOf;
+      }
+
+      // Seed checkboxes from sticky/live rules — not from a fresh top-5
+      // passer list that ignores what is already adopted.
+      if (analysis && analysis.asOf !== selectedAsOf.current) {
+        selectedAsOf.current = analysis.asOf;
+        setSelected(defaultCandidateSelection(analysis.ranked, liveRules));
       }
     },
     [showFlash],
@@ -198,10 +207,8 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
     const last = loadLastAnalysis();
     if (last) {
       setResult(last);
-      const auto = new Set(
-        last.ranked.filter((r) => r.passed).slice(0, 5).map((r) => r.id),
-      );
-      setSelected(auto);
+      selectedAsOf.current = last.asOf;
+      setSelected(defaultCandidateSelection(last.ranked, ruleSetRef.current));
     }
     // Push local stickies first so status/auto-promote cannot clobber them
     // with a stale server pack from before this session.
@@ -282,11 +289,9 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
       } else {
         const next = promoteSuggested(json.suggestedRuleSet);
         onRuleSetChange(next);
+        selectedAsOf.current = json.asOf;
+        setSelected(defaultCandidateSelection(json.ranked, next));
       }
-      const auto = new Set(
-        json.ranked.filter((r) => r.passed).slice(0, 5).map((r) => r.id),
-      );
-      setSelected(auto);
       showFlash(
         json.throttled
           ? "直近の分析結果を表示中（再実行クールダウン）"
@@ -320,6 +325,7 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
     saveSignalRuleSet(next);
     onRuleSetChange(next);
     void syncRulesToServer(next);
+    setSelected(matchingLiveCandidateIds(result.ranked, next));
     showFlash(`${winners.length} 件のルールをシグナルに反映しました`);
   };
 
@@ -328,6 +334,7 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
     const next = promoteSuggested(result.suggestedRuleSet);
     onRuleSetChange(next);
     void syncRulesToServer(next);
+    setSelected(matchingLiveCandidateIds(result.ranked, next));
     showFlash("各ルール最良パラメータを一括採用しました");
   };
 
@@ -451,16 +458,23 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
           </div>
 
           <ol className="auto__rank">
-            {top.map((r, idx) => (
+            {top.map((r, idx) => {
+              const live = isLiveCandidate(r, ruleSet);
+              return (
               <li
                 key={r.id}
-                className={`auto__row ${r.passed ? "is-pass" : "is-fail"}`}
+                className={`auto__row ${r.passed ? "is-pass" : "is-fail"}${live ? " is-live" : ""}`}
               >
                 <label className="auto__check">
                   <input
                     type="checkbox"
                     checked={selected.has(r.id)}
                     onChange={() => toggle(r.id)}
+                    aria-label={
+                      live
+                        ? `${r.labelJa}（採用中・再採用候補）`
+                        : `${r.labelJa}を採用候補に`
+                    }
                   />
                   <span className="auto__rank-num">{idx + 1}</span>
                 </label>
@@ -468,6 +482,11 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
                   <div className="auto__title-row">
                     <strong>{r.labelJa}</strong>
                     <span className="auto__badge">{sourceLabel(r.source)}</span>
+                    {live ? (
+                      <span className="auto__badge auto__badge--live">
+                        採用中
+                      </span>
+                    ) : null}
                     {r.passed ? (
                       <span className="auto__badge auto__badge--ok">通過</span>
                     ) : (
@@ -508,7 +527,8 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
                   )}
                 </div>
               </li>
-            ))}
+              );
+            })}
           </ol>
         </>
       )}

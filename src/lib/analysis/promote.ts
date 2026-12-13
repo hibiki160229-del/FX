@@ -5,6 +5,51 @@ function paramsKey(ruleId: RuleId, params: unknown): string {
   return `${ruleId}:${JSON.stringify(params)}`;
 }
 
+/** Candidate ids whose ruleId+params match an enabled live desk rule. */
+export function matchingLiveCandidateIds(
+  ranked: RankedCandidate[],
+  ruleSet: SignalRuleSet,
+): Set<string> {
+  const live = new Map(
+    ruleSet.rules
+      .filter((r) => r.enabled)
+      .map((r) => [r.id, JSON.stringify(r.params)] as const),
+  );
+  const ids = new Set<string>();
+  for (const c of ranked) {
+    const paramsJson = live.get(c.ruleId);
+    if (paramsJson != null && JSON.stringify(c.params) === paramsJson) {
+      ids.add(c.id);
+    }
+  }
+  return ids;
+}
+
+/**
+ * Checkbox defaults: prefer currently adopted (live) candidates so the list
+ * reflects sticky/activeRuleSet. If nothing live matches this ranking, fall
+ * back to the top floor-passers for first-run adopt UX.
+ */
+export function defaultCandidateSelection(
+  ranked: RankedCandidate[],
+  ruleSet: SignalRuleSet,
+): Set<string> {
+  const live = matchingLiveCandidateIds(ranked, ruleSet);
+  if (live.size > 0) return live;
+  return new Set(
+    ranked.filter((r) => r.passed).slice(0, 5).map((r) => r.id),
+  );
+}
+
+export function isLiveCandidate(
+  candidate: RankedCandidate,
+  ruleSet: SignalRuleSet,
+): boolean {
+  const rule = ruleSet.rules.find((r) => r.id === candidate.ruleId);
+  if (!rule?.enabled) return false;
+  return JSON.stringify(rule.params) === JSON.stringify(candidate.params);
+}
+
 /**
  * Merge always-on BT results into the live rule set without wiping stickies.
  *
