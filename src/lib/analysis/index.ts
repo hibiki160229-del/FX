@@ -15,6 +15,9 @@ export { seedCandidates } from "./seeds";
 export { youtubeCandidates } from "./youtube";
 export {
   activeRuleCandidates,
+  defaultCandidateSelection,
+  isLiveCandidate,
+  matchingLiveCandidateIds,
   mergeAutoPromote,
 } from "./promote";
 export type { AnalysisLoopSnapshot, LoopRunState } from "./server-store";
