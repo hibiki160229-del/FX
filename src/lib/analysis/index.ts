@@ -13,8 +13,13 @@ export { checkFloors, compositeScore } from "./score";
 export { searchCandidates } from "./search";
 export { seedCandidates } from "./seeds";
 export { youtubeCandidates } from "./youtube";
+export {
+  activeRuleCandidates,
+  mergeAutoPromote,
+} from "./promote";
 export type { AnalysisLoopSnapshot, LoopRunState } from "./server-store";
 export {
+  isRuleSet,
   loadLastAnalysis,
   loadSignalRuleSet,
   promoteCandidates,

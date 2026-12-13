@@ -8,7 +8,7 @@ import type { AnalysisRunResult, RankedCandidate } from "./types";
 const RULE_KEY = "enmyaku.signals.v1";
 const ANALYSIS_KEY = "enmyaku.analysis.last.v1";
 
-function isRuleSet(v: unknown): v is SignalRuleSet {
+export function isRuleSet(v: unknown): v is SignalRuleSet {
   if (!v || typeof v !== "object") return false;
   const o = v as SignalRuleSet;
   return (

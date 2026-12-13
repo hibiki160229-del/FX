@@ -104,6 +104,18 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
     window.setTimeout(() => setFlash(null), 2400);
   }, []);
 
+  const syncRulesToServer = useCallback(async (next: SignalRuleSet) => {
+    try {
+      await fetch("/api/analysis/rules", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ruleSet: next }),
+      });
+    } catch {
+      // local stickies still apply on this device; server catch-up next poll
+    }
+  }, []);
+
   const applyServerRules = useCallback(
     (snapshot: AnalysisLoopSnapshot, analysis: AnalysisRunResult | null) => {
       if (analysis) {
@@ -125,7 +137,7 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
           saveSignalRuleSet(next);
           onRuleSetChangeRef.current(next);
           showFlash(
-            `常時分析がルールを更新 — ${snapshot.promotedCount} 件を自動採用`,
+            `常時分析がルールを更新 — ${snapshot.promotedCount} 件有効`,
           );
         }
         appliedAsOf.current = snapshot.asOf;
@@ -191,7 +203,11 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
       );
       setSelected(auto);
     }
-    void refreshStatus().then(() => keepaliveTick());
+    // Push local stickies first so status/auto-promote cannot clobber them
+    // with a stale server pack from before this session.
+    void syncRulesToServer(ruleSetRef.current)
+      .then(() => refreshStatus())
+      .then(() => keepaliveTick());
 
     const statusId = window.setInterval(() => {
       void refreshStatus();
@@ -303,6 +319,7 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
     const next = promoteCandidates(ruleSet, winners);
     saveSignalRuleSet(next);
     onRuleSetChange(next);
+    void syncRulesToServer(next);
     showFlash(`${winners.length} 件のルールをシグナルに反映しました`);
   };
 
@@ -310,6 +327,7 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
     if (!result) return;
     const next = promoteSuggested(result.suggestedRuleSet);
     onRuleSetChange(next);
+    void syncRulesToServer(next);
     showFlash("各ルール最良パラメータを一括採用しました");
   };
 
