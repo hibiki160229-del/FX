@@ -2,8 +2,10 @@
  * Device-local mirror of 固定仮損益 snapshots.
  * Survives accidental Postgres empty responses — but yields to an explicit
  * server wipeEpoch so intentional resets (and ¥100k→¥30k clean slate) stick.
+ * Freezes are sticky (first write wins); history cap matches the server store.
  */
 
+import { FIXED_PNL_HISTORY_MAX } from "@/lib/pnl/fixed-constants";
 import {
   isNoticeSideFixedKey,
   normalizeFixedPnlYen,
@@ -22,7 +24,6 @@ export type FixedPnlLocalRow = {
 
 export const FIXED_PNL_STORAGE_KEY = "enmyaku.fixed-pnl.v1";
 export const FIXED_PNL_WIPE_EPOCH_KEY = "enmyaku.fixed-pnl.wipe-epoch.v1";
-const MAX = 60;
 
 function isRow(raw: unknown): raw is FixedPnlLocalRow {
   if (!raw || typeof raw !== "object") return false;
@@ -79,7 +80,7 @@ export function loadFixedPnlLocal(): FixedPnlLocalRow[] {
         pnl: normalizeFixedPnlYen(r.pnl),
       }))
       .sort((a, b) => b.when - a.when)
-      .slice(0, MAX);
+      .slice(0, FIXED_PNL_HISTORY_MAX);
   } catch {
     return [];
   }
@@ -105,11 +106,15 @@ export function saveFixedPnlLocal(items: FixedPnlLocalRow[]) {
         : {}),
     }))
     .sort((a, b) => b.when - a.when)
-    .slice(0, MAX);
+    .slice(0, FIXED_PNL_HISTORY_MAX);
   window.localStorage.setItem(FIXED_PNL_STORAGE_KEY, JSON.stringify(next));
 }
 
-/** Union by key — `incoming` wins on conflict (usually server). */
+/**
+ * Union by key — first writer wins (sticky freeze).
+ * `base` is kept on conflict; `incoming` only fills missing keys.
+ * Prevents keepalive/server rewrites from clobbering a fuller local cache.
+ */
 export function mergeFixedPnlRows(
   base: FixedPnlLocalRow[],
   incoming: FixedPnlLocalRow[],
@@ -124,9 +129,12 @@ export function mergeFixedPnlRows(
   for (const r of incoming) {
     if (!isRow(r) || !isNoticeSideFixedKey(r.key, r.kind)) continue;
     if (r.when < wipeEpoch) continue;
+    if (map.has(r.key)) continue;
     map.set(r.key, { ...r, kind: "signal", pnl: normalizeFixedPnlYen(r.pnl) });
   }
-  return [...map.values()].sort((a, b) => b.when - a.when).slice(0, MAX);
+  return [...map.values()]
+    .sort((a, b) => b.when - a.when)
+    .slice(0, FIXED_PNL_HISTORY_MAX);
 }
 
 /**

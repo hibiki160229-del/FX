@@ -1,8 +1,11 @@
 import { sql } from "@/lib/db";
+import { FIXED_PNL_HISTORY_MAX } from "@/lib/pnl/fixed-constants";
 import {
   isNoticeSideFixedKey,
   normalizeFixedPnlYen,
 } from "@/lib/pnl/fixed-overview";
+
+export { FIXED_PNL_HISTORY_MAX } from "@/lib/pnl/fixed-constants";
 
 /** Cross-device snapshot of a circle-fixed notice PnL row. */
 export type FixedPnlSnapshot = {
@@ -17,7 +20,6 @@ export type FixedPnlSnapshot = {
   updatedAt: number;
 };
 
-const MAX = 60;
 /** Internal meta row — never shown in 固定仮損益 lists. */
 export const FIXED_PNL_WIPE_META_KEY = "__meta:wipe_epoch__";
 
@@ -101,7 +103,7 @@ export async function listFixedPnlSnapshots(): Promise<FixedPnlSnapshot[]> {
      where key <> $1
      order by when_ms desc
      limit $2`,
-    [FIXED_PNL_WIPE_META_KEY, MAX * 2],
+    [FIXED_PNL_WIPE_META_KEY, FIXED_PNL_HISTORY_MAX * 2],
   );
   const wipeEpoch = await getFixedPnlWipeEpoch();
   return rows
@@ -111,9 +113,14 @@ export async function listFixedPnlSnapshots(): Promise<FixedPnlSnapshot[]> {
     .filter((n) => n.when >= wipeEpoch)
     .map(normalizeSnapshot)
     .sort((a, b) => b.when - a.when)
-    .slice(0, MAX);
+    .slice(0, FIXED_PNL_HISTORY_MAX);
 }
 
+/**
+ * Insert-only freeze store: once a notice-side key is frozen, pnl / zone /
+ * valuedAt stay sticky. Keepalive and open-desk re-posts cannot rewrite
+ * calendar day nets or 合計. Soft-trim only above FIXED_PNL_HISTORY_MAX.
+ */
 export async function upsertFixedPnlSnapshots(
   incoming: FixedPnlSnapshot[],
 ): Promise<{ count: number; upserted: number }> {
@@ -134,21 +141,13 @@ export async function upsertFixedPnlSnapshots(
     );
     const prev = prevRows[0] ? parsePayload(prevRows[0].payload) : null;
     const prevNorm = prev ? normalizeSnapshot(prev) : null;
-    if (
-      !prevNorm ||
-      prevNorm.pnl !== next.pnl ||
-      prevNorm.zone !== next.zone ||
-      prevNorm.valuedAt !== next.valuedAt
-    ) {
-      upserted += 1;
-    }
+    // Sticky: never overwrite an existing freeze (admin wipe clears instead).
+    if (prevNorm) continue;
+    upserted += 1;
     await sql(
       `insert into fixed_pnl_snapshots (key, payload, when_ms, updated_at_ms)
        values ($1, $2::jsonb, $3, $4)
-       on conflict (key) do update set
-         payload = excluded.payload,
-         when_ms = excluded.when_ms,
-         updated_at_ms = excluded.updated_at_ms`,
+       on conflict (key) do nothing`,
       [next.key, JSON.stringify(next), next.when, next.updatedAt],
     );
   }
@@ -161,7 +160,7 @@ export async function upsertFixedPnlSnapshots(
          order by when_ms desc
          limit $2
        )`,
-    [FIXED_PNL_WIPE_META_KEY, MAX],
+    [FIXED_PNL_WIPE_META_KEY, FIXED_PNL_HISTORY_MAX],
   );
   const list = await listFixedPnlSnapshots();
   return { count: list.length, upserted };

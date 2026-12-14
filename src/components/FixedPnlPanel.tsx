@@ -242,7 +242,8 @@ export function FixedPnlPanel({
   }, []);
 
   const fixedOverview = useMemo(() => {
-    // Live freeze wins on key collision (fresher mark on this device).
+    // Sticky: stored freeze wins. Live only fills keys not yet frozen so
+    // mark ticks / zone re-entry cannot rewrite 合計 or calendar day nets.
     const map = new Map<
       string,
       {
@@ -265,6 +266,7 @@ export function FixedPnlPanel({
       });
     }
     for (const i of liveItems) {
+      if (map.has(i.key)) continue;
       map.set(i.key, {
         key: i.key,
         title: i.title,
@@ -381,7 +383,7 @@ export function FixedPnlPanel({
         </button>
       </header>
       <p className="pnl__card-lead">
-        利確圏・損切圏ヒットで円建て固定したお知らせシグナル評価です（これ以上の値動きは反映しません。
+        利確圏・損切圏ヒットで円建て固定したお知らせシグナル評価です（一度固定した円は書き換えません。
         参考 {REF_LOTS} lot＝約 {yen(REF_LOTS * LOT_JPY_NOTIONAL)} 想定）。
         2026年11月30日（Asia/Tokyo）以降のシグナルのみ集計します（11/29以前は非表示）。
         日次合計は下のカレンダー（Asia/Tokyo・平日のみ／土日休場）、履歴は ＋ で開きます。
