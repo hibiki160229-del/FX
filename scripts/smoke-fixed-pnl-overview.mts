@@ -249,10 +249,67 @@ if (!fixedOverviewConsistent(overview)) {
   throw new Error("post-wipe overview inconsistent");
 }
 
+// Sticky freeze: rewrite attempts must not change pnl / zone / valuedAt.
+const stickyAttempt = await upsertFixedPnlSnapshots([
+  {
+    key: "sig:smoke-fixed-fresh",
+    title: "should stay sticky",
+    when: freshWhen,
+    zone: "sl",
+    pnl: -99_999,
+    kind: "signal",
+    side: "long",
+    valuedAt: 1,
+    updatedAt: Date.now(),
+  },
+]);
+if (stickyAttempt.upserted !== 0) {
+  throw new Error(`sticky rewrite must upsert 0, got ${stickyAttempt.upserted}`);
+}
+const still = (await listFixedPnlSnapshots()).find(
+  (r) => r.key === "sig:smoke-fixed-fresh",
+);
+if (
+  !still ||
+  still.pnl !== Math.round(0.4 * LOT_JPY_NOTIONAL) ||
+  still.zone !== "tp" ||
+  still.valuedAt !== 150.4
+) {
+  throw new Error(`sticky freeze rewritten: ${JSON.stringify(still)}`);
+}
+
+// Former MAX=60 sliding window rewrote day nets — keep >60 rows sticky.
+const bulkWhen = epoch + 2_000;
+const bulk = Array.from({ length: 75 }, (_, i) => ({
+  key: `sig:smoke-bulk-${i}`,
+  title: `bulk ${i}`,
+  when: bulkWhen + i,
+  zone: "tp" as const,
+  pnl: 1_000,
+  kind: "signal" as const,
+  side: "long" as const,
+  valuedAt: 150,
+  updatedAt: Date.now(),
+}));
+const bulkResult = await upsertFixedPnlSnapshots(bulk);
+if (bulkResult.upserted !== 75) {
+  throw new Error(`expected 75 new bulk rows, got ${bulkResult.upserted}`);
+}
+const afterBulk = await listFixedPnlSnapshots();
+const oldestBulk = afterBulk.find((r) => r.key === "sig:smoke-bulk-0");
+if (!oldestBulk) {
+  throw new Error("oldest of 75 freezes must remain (no MAX=60 eviction)");
+}
+if (afterBulk.length < 76) {
+  throw new Error(`expected ≥76 rows after bulk, got ${afterBulk.length}`);
+}
+
 console.log("SMOKE_OK", {
   lot: LOT_JPY_NOTIONAL,
   wipedDeleted: wiped.deleted,
   wipeEpoch: epoch,
+  sticky: true,
+  retainedBeyond60: afterBulk.length,
   overview: {
     items: overview.items.length,
     profits: overview.profits.length,
