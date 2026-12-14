@@ -133,7 +133,11 @@ export async function upsertFixedPnlSnapshots(
     if (raw.when < wipeEpoch) continue;
     const next: FixedPnlSnapshot = {
       ...normalizeSnapshot(raw),
-      updatedAt: now,
+      // Keep client settle time when present; else stamp first server write.
+      updatedAt:
+        Number.isFinite(raw.updatedAt) && raw.updatedAt > 0
+          ? raw.updatedAt
+          : now,
     };
     const prevRows = await sql<{ payload: unknown }>(
       `select payload from fixed_pnl_snapshots where key = $1 limit 1`,

@@ -40,6 +40,7 @@ function parseRows(raw: unknown): FixedPnlSnapshot[] {
       r.side === "sell"
         ? r.side
         : "long";
+    const clientUpdated = Number(r.updatedAt);
     out.push({
       key: r.key,
       title: r.title.slice(0, 240),
@@ -49,7 +50,11 @@ function parseRows(raw: unknown): FixedPnlSnapshot[] {
       kind: r.kind,
       side,
       valuedAt,
-      updatedAt: Date.now(),
+      // Prefer client first-freeze time for settle-day calendar; else now.
+      updatedAt:
+        Number.isFinite(clientUpdated) && clientUpdated > 0
+          ? clientUpdated
+          : Date.now(),
     });
   }
   return out;

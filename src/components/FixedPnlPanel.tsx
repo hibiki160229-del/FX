@@ -11,7 +11,7 @@ import { isUsableMark, zoneAwarePnl, type LevelZone } from "@/lib/paper/pnl";
 import {
   fixedOverviewConsistent,
   groupFixedPnlByTokyoDay,
-  isTokyoWeekendDay,
+  isTokyoFxClosedDay,
   parseTokyoDayKey,
   summarizeFixedPnl,
   tokyoTodayKey,
@@ -38,6 +38,10 @@ export type FixedPnlRemoteRow = {
   zone: "tp" | "sl";
   pnl: number;
   kind: "signal" | "position";
+  /** Mark price at freeze — not used for calendar day. */
+  valuedAt?: number;
+  /** First sticky freeze time (ms) — calendar settle day. */
+  updatedAt?: number;
 };
 
 type Props = {
@@ -133,6 +137,8 @@ export function FixedPnlPanel({
   const markOk = isUsableMark(mark);
   const lastPublish = useRef("");
   const lastPublishAt = useRef(0);
+  /** First client-seen freeze time per key — settle day until sticky updatedAt arrives. */
+  const liveFreezeAt = useRef<Map<string, number>>(new Map());
   const pendingPayload = useRef<
     {
       key: string;
@@ -143,6 +149,7 @@ export function FixedPnlPanel({
       kind: "signal";
       side: "long" | "short";
       valuedAt: number;
+      updatedAt: number;
     }[] | null
   >(null);
   const pendingTimer = useRef<number | null>(null);
@@ -171,8 +178,12 @@ export function FixedPnlPanel({
         n.stopLoss,
       );
       if (!z.frozen || (z.zone !== "tp" && z.zone !== "sl")) continue;
+      const key = `sig:${n.id}`;
+      if (!liveFreezeAt.current.has(key)) {
+        liveFreezeAt.current.set(key, Date.now());
+      }
       items.push({
-        key: `sig:${n.id}`,
+        key,
         title: n.title,
         when: n.receivedAt,
         zone: z.zone,
@@ -199,6 +210,7 @@ export function FixedPnlPanel({
       kind: i.kind,
       side: i.side,
       valuedAt: i.valuedAt,
+      updatedAt: liveFreezeAt.current.get(i.key) ?? Date.now(),
     }));
     const sig = JSON.stringify(payload);
     if (sig === lastPublish.current) return;
@@ -253,9 +265,14 @@ export function FixedPnlPanel({
         zone: "tp" | "sl";
         pnl: number;
         kind: "signal" | "position";
+        settledAt?: number;
       }
     >();
     for (const r of remoteFixed) {
+      const settledAt =
+        typeof r.updatedAt === "number" && Number.isFinite(r.updatedAt)
+          ? r.updatedAt
+          : undefined;
       map.set(r.key, {
         key: r.key,
         title: r.title,
@@ -263,10 +280,12 @@ export function FixedPnlPanel({
         zone: r.zone,
         pnl: r.pnl,
         kind: r.kind,
+        ...(settledAt != null ? { settledAt } : {}),
       });
     }
     for (const i of liveItems) {
       if (map.has(i.key)) continue;
+      const settledAt = liveFreezeAt.current.get(i.key);
       map.set(i.key, {
         key: i.key,
         title: i.title,
@@ -274,6 +293,7 @@ export function FixedPnlPanel({
         zone: i.zone as "tp" | "sl",
         pnl: i.pnl,
         kind: "signal",
+        ...(settledAt != null ? { settledAt } : {}),
       });
     }
     const merged = summarizeFixedPnl([...map.values()], { fromMs });
@@ -337,15 +357,15 @@ export function FixedPnlPanel({
     }
     for (let d = 1; d <= dim; d++) {
       const dayKey = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-      const weekend = isTokyoWeekendDay(dayKey);
+      const closed = isTokyoFxClosedDay(dayKey);
       cells.push({
         key: dayKey,
         dayNum: d,
         dayKey,
-        // Weekends never show a daily total (FX closed Sat/Sun Asia/Tokyo).
-        total: weekend ? null : dailyByDay.get(dayKey) ?? null,
+        // Sunday blank (FX closed). Saturday still shows nets (Asia morning open).
+        total: closed ? null : dailyByDay.get(dayKey) ?? null,
         isToday: dayKey === todayKey,
-        isWeekend: weekend,
+        isWeekend: closed,
       });
     }
     return cells;
@@ -386,7 +406,7 @@ export function FixedPnlPanel({
         利確圏・損切圏ヒットで円建て固定したお知らせシグナル評価です（一度固定した円は書き換えません。
         参考 {REF_LOTS} lot＝約 {yen(REF_LOTS * LOT_JPY_NOTIONAL)} 想定）。
         2026年11月30日（Asia/Tokyo）以降のシグナルのみ集計します（11/29以前は非表示）。
-        日次合計は下のカレンダー（Asia/Tokyo・平日のみ／土日休場）、履歴は ＋ で開きます。
+        日次合計は下のカレンダー（Asia/Tokyo・決済日／日曜休場）、履歴は ＋ で開きます。
       </p>
 
       <div className="pnl__fixed-summary" role="group" aria-label="固定仮損益サマリー">

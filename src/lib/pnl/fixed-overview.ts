@@ -6,10 +6,17 @@
 export type FixedPnlOverviewRow = {
   key: string;
   title: string;
+  /** Notice receivedAt (entry/notice time) — header 合計 still uses all rows. */
   when: number;
   zone: "tp" | "sl";
   pnl: number;
   kind?: "signal" | "position";
+  /**
+   * Freeze/settlement time (ms) for calendar day attribution.
+   * Prefer sticky `updatedAt` from the first insert; never the mark price
+   * `valuedAt`. Falls back to `when` when missing (legacy local rows).
+   */
+  settledAt?: number;
 };
 
 export type FixedPnlOverview = {
@@ -52,6 +59,10 @@ export function summarizeFixedPnl(
     if (!Number.isFinite(r.when) || r.when < fromMs) continue;
     if (r.zone !== "tp" && r.zone !== "sl") continue;
     const pnl = normalizeFixedPnlYen(r.pnl);
+    const settledAt =
+      typeof r.settledAt === "number" && Number.isFinite(r.settledAt)
+        ? r.settledAt
+        : undefined;
     map.set(r.key, {
       key: r.key,
       title: r.title,
@@ -59,6 +70,7 @@ export function summarizeFixedPnl(
       zone: r.zone,
       pnl,
       kind: "signal",
+      ...(settledAt != null ? { settledAt } : {}),
     });
   }
 
@@ -126,16 +138,31 @@ export function tokyoWeekday(y: number, m: number, d: number): number {
   return new Date(utc).getUTCDay();
 }
 
-/** FX closed Sat/Sun (Asia/Tokyo) — calendar day totals skip these. */
-export function isTokyoWeekendDay(day: string): boolean {
+/**
+ * FX closed Sunday (Asia/Tokyo) — daily cells stay blank.
+ * Saturday morning Asia/Tokyo still trades, so Sat is included.
+ */
+export function isTokyoFxClosedDay(day: string): boolean {
   const p = parseTokyoDayKey(day);
   if (!p) return false;
-  const wd = tokyoWeekday(p.y, p.m, p.d);
-  return wd === 0 || wd === 6;
+  return tokyoWeekday(p.y, p.m, p.d) === 0;
+}
+
+/** @deprecated Prefer isTokyoFxClosedDay (Sunday-only). Kept as Sunday alias. */
+export function isTokyoWeekendDay(day: string): boolean {
+  return isTokyoFxClosedDay(day);
+}
+
+/** Settle/freeze ms for calendar day — never mark-price `valuedAt`. */
+export function fixedPnlSettleMs(row: FixedPnlOverviewRow): number {
+  if (typeof row.settledAt === "number" && Number.isFinite(row.settledAt)) {
+    return row.settledAt;
+  }
+  return row.when;
 }
 
 export type FixedPnlDailyTotal = {
-  /** YYYY-MM-DD Asia/Tokyo (weekday only) */
+  /** YYYY-MM-DD Asia/Tokyo (Mon–Sat; Sunday skipped) */
   day: string;
   profitSum: number;
   lossSum: number;
@@ -145,9 +172,9 @@ export type FixedPnlDailyTotal = {
 };
 
 /**
- * Bucket notice-side fixed rows by Asia/Tokyo calendar day.
- * Skips Saturday/Sunday (markets closed) so weekend fixes never appear
- * as daily totals. Expects already-summarized items (or notice-side rows).
+ * Bucket notice-side fixed rows by Asia/Tokyo calendar day of
+ * freeze/settlement (`settledAt` / sticky `updatedAt`), not notice `when`.
+ * Skips Sunday (FX closed). Saturday nets are included.
  */
 export function groupFixedPnlByTokyoDay(
   rows: FixedPnlOverviewRow[],
@@ -156,9 +183,10 @@ export function groupFixedPnlByTokyoDay(
 
   for (const r of rows) {
     if (!isNoticeSideFixedKey(r.key, r.kind)) continue;
-    if (!Number.isFinite(r.when)) continue;
-    const day = tokyoDayKey(r.when);
-    if (!day || isTokyoWeekendDay(day)) continue;
+    const settleMs = fixedPnlSettleMs(r);
+    if (!Number.isFinite(settleMs)) continue;
+    const day = tokyoDayKey(settleMs);
+    if (!day || isTokyoFxClosedDay(day)) continue;
     const pnl = normalizeFixedPnlYen(r.pnl);
     const cur = map.get(day) ?? {
       day,
