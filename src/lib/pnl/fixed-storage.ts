@@ -19,7 +19,10 @@ export type FixedPnlLocalRow = {
   pnl: number;
   kind: "signal" | "position";
   side?: "long" | "short" | "buy" | "sell";
+  /** Mark price at freeze — not a timestamp. */
   valuedAt?: number;
+  /** First freeze write time (ms) — calendar settle day. */
+  updatedAt?: number;
 };
 
 export const FIXED_PNL_STORAGE_KEY = "enmyaku.fixed-pnl.v1";
@@ -93,18 +96,24 @@ export function saveFixedPnlLocal(items: FixedPnlLocalRow[]) {
     .filter(isRow)
     .filter((r) => isNoticeSideFixedKey(r.key, r.kind))
     .filter((r) => r.when >= wipeEpoch)
-    .map((r) => ({
-      key: r.key,
-      title: r.title.slice(0, 240),
-      when: r.when,
-      zone: r.zone,
-      pnl: normalizeFixedPnlYen(r.pnl),
-      kind: "signal" as const,
-      ...(r.side ? { side: r.side } : {}),
-      ...(typeof r.valuedAt === "number" && Number.isFinite(r.valuedAt)
-        ? { valuedAt: r.valuedAt }
-        : {}),
-    }))
+    .map((r) => {
+      const row: FixedPnlLocalRow = {
+        key: r.key,
+        title: r.title.slice(0, 240),
+        when: r.when,
+        zone: r.zone,
+        pnl: normalizeFixedPnlYen(r.pnl),
+        kind: "signal",
+      };
+      if (r.side) row.side = r.side;
+      if (typeof r.valuedAt === "number" && Number.isFinite(r.valuedAt)) {
+        row.valuedAt = r.valuedAt;
+      }
+      if (typeof r.updatedAt === "number" && Number.isFinite(r.updatedAt)) {
+        row.updatedAt = r.updatedAt;
+      }
+      return row;
+    })
     .sort((a, b) => b.when - a.when)
     .slice(0, FIXED_PNL_HISTORY_MAX);
   window.localStorage.setItem(FIXED_PNL_STORAGE_KEY, JSON.stringify(next));

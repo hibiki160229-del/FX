@@ -7,7 +7,7 @@ import { pricePnlJpy } from "../src/lib/paper/pnl.ts";
 import {
   fixedOverviewConsistent,
   groupFixedPnlByTokyoDay,
-  isTokyoWeekendDay,
+  isTokyoFxClosedDay,
   normalizeFixedPnlYen,
   summarizeFixedPnl,
   tokyoDayKey,
@@ -97,11 +97,15 @@ if (tokyoDayKey(prevJstEvening) !== "2026-11-30") {
 }
 
 const satJst = Date.parse("2026-12-05T12:00:00+09:00");
+const sunJst = Date.parse("2026-12-06T12:00:00+09:00");
+const noticeMon = Date.parse("2026-11-30T21:00:00+09:00");
+const settleTue = Date.parse("2026-12-01T10:15:00+09:00");
 const daily = groupFixedPnlByTokyoDay([
   {
     key: "sig:d1",
     title: "a",
     when: prevJstEvening,
+    settledAt: prevJstEvening,
     zone: "tp",
     pnl: 3_000,
     kind: "signal",
@@ -110,6 +114,7 @@ const daily = groupFixedPnlByTokyoDay([
     key: "sig:d2",
     title: "b",
     when: prevJstEvening,
+    settledAt: prevJstEvening,
     zone: "sl",
     pnl: -1_200,
     kind: "signal",
@@ -118,40 +123,65 @@ const daily = groupFixedPnlByTokyoDay([
     key: "sig:d3",
     title: "c",
     when: jstMidnightish,
+    settledAt: jstMidnightish,
     zone: "tp",
     pnl: 500,
     kind: "signal",
   },
   {
+    key: "sig:cross",
+    title: "notice Mon settle Tue",
+    when: noticeMon,
+    settledAt: settleTue,
+    zone: "tp",
+    pnl: 700,
+    kind: "signal",
+  },
+  {
     key: "sig:sat",
-    title: "weekend",
+    title: "saturday",
     when: satJst,
+    settledAt: satJst,
     zone: "tp",
     pnl: 8_888,
+    kind: "signal",
+  },
+  {
+    key: "sig:sun",
+    title: "sunday skipped",
+    when: sunJst,
+    settledAt: sunJst,
+    zone: "sl",
+    pnl: -1,
     kind: "signal",
   },
   {
     key: "pos:skip",
     title: "skip",
     when: jstMidnightish,
+    settledAt: jstMidnightish,
     zone: "tp",
     pnl: 999,
     kind: "position",
   },
 ]);
-if (daily.length !== 2) {
-  throw new Error(`expected 2 Tokyo weekdays, got ${daily.length}`);
+if (daily.length !== 3) {
+  throw new Error(`expected 3 Tokyo trade days (Mon/Tue/Sat), got ${daily.length}`);
 }
-if (daily.some((d) => isTokyoWeekendDay(d.day))) {
-  throw new Error(`weekend day leaked: ${JSON.stringify(daily)}`);
+if (daily.some((d) => isTokyoFxClosedDay(d.day))) {
+  throw new Error(`Sunday leaked: ${JSON.stringify(daily)}`);
 }
 const d1130 = daily.find((d) => d.day === "2026-11-30");
 const d1201 = daily.find((d) => d.day === "2026-12-01");
+const d1205 = daily.find((d) => d.day === "2026-12-05");
 if (!d1130 || d1130.profitSum !== 3_000 || d1130.lossSum !== -1_200 || d1130.net !== 1_800) {
   throw new Error(`11/30 daily wrong: ${JSON.stringify(d1130)}`);
 }
-if (!d1201 || d1201.net !== 500 || d1201.count !== 1) {
-  throw new Error(`12/01 daily wrong: ${JSON.stringify(d1201)}`);
+if (!d1201 || d1201.net !== 1_200 || d1201.count !== 2) {
+  throw new Error(`12/01 settle-day wrong: ${JSON.stringify(d1201)}`);
+}
+if (!d1205 || d1205.net !== 8_888 || d1205.count !== 1) {
+  throw new Error(`Sat daily wrong: ${JSON.stringify(d1205)}`);
 }
 
 const now = Date.now();

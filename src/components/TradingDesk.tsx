@@ -206,6 +206,7 @@ export function TradingDesk({ initial }: Props) {
             kind: r.kind,
             side: r.side ?? "long",
             valuedAt: r.valuedAt ?? r.when,
+            updatedAt: r.updatedAt ?? r.when,
           })),
         }),
       });
