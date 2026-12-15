@@ -1,7 +1,8 @@
 /**
- * Broker order placement — intentionally disabled.
- * Settings / credential / mode path only; real auto-trading comes later (FX-3).
- * Mode (demo|live) only selects which account would be used once enabled.
+ * Broker order placement — MT5 intent enqueue path (hard-off by default).
+ * While AUTO_TRADE_HARD_OFF is true, every call refuses and no intent is written.
+ * When later enabled with EXECUTION_BACKEND=mt5_bridge, place_market intents
+ * are queued for the Windows/VPS Python bridge (no direct broker HTTP).
  */
 
 import {
@@ -10,6 +11,11 @@ import {
   isDemoBrokerConfigured,
   isLiveBrokerConfigured,
 } from "./config";
+import { executionBackend, isMt5BridgeTokenConfigured } from "./mt5-config";
+import {
+  enqueuePlaceMarketIntent,
+  type Mt5TradeIntent,
+} from "./mt5-intents";
 import type { BrokerAccountMode } from "./mode";
 
 export type LiveOrderRequest = {
@@ -18,6 +24,8 @@ export type LiveOrderRequest = {
   side: "buy" | "sell";
   takeProfit?: number;
   stopLoss?: number;
+  /** Optional MT5 volume override (lots). Default from MT5_DEFAULT_VOLUME. */
+  volume?: number;
   /** Optional: which mode the caller intends; ignored while hard-off. */
   mode?: BrokerAccountMode;
 };
@@ -29,35 +37,30 @@ export type LiveOrderRefuse = {
     | "auto_trade_hard_off"
     | "auto_trade_disabled"
     | "missing_live_secrets"
-    | "missing_demo_secrets";
+    | "missing_demo_secrets"
+    | "missing_mt5_bridge_token"
+    | "rest_path_unimplemented";
   messageJa: string;
 };
 
+export type LiveOrderQueued = {
+  ok: true;
+  queued: true;
+  intent: Mt5TradeIntent;
+  messageJa: string;
+};
+
+export type LiveOrderResult = LiveOrderRefuse | LiveOrderQueued;
+
 /**
- * Refuse every market order. No HTTP is sent to the broker.
- * Call sites for future auto-trade must go through this gate.
+ * Gate + optional MT5 intent enqueue. No OANDA REST order HTTP.
+ * Hard-off → refuse without writing intents.
  */
-export function placeLiveMarketOrder(
+export async function placeLiveMarketOrder(
   req: LiveOrderRequest,
-): LiveOrderRefuse {
+): Promise<LiveOrderResult> {
   const mode = req.mode ?? "demo";
-  void req;
-  if (mode === "live" && !isLiveBrokerConfigured()) {
-    return {
-      ok: false,
-      refused: true,
-      code: "missing_live_secrets",
-      messageJa: autoTradeBlockReasonJa(),
-    };
-  }
-  if (mode === "demo" && !isDemoBrokerConfigured()) {
-    return {
-      ok: false,
-      refused: true,
-      code: "missing_demo_secrets",
-      messageJa: autoTradeBlockReasonJa(),
-    };
-  }
+
   if (!isAutoTradeEnabled()) {
     return {
       ok: false,
@@ -66,18 +69,61 @@ export function placeLiveMarketOrder(
       messageJa: autoTradeBlockReasonJa(),
     };
   }
-  // Defense in depth: even if hard-off is later lifted and env is on,
-  // this PR ships no order HTTP client. Keep refusing.
+
+  if (executionBackend() === "oanda_rest") {
+    if (mode === "live" && !isLiveBrokerConfigured()) {
+      return {
+        ok: false,
+        refused: true,
+        code: "missing_live_secrets",
+        messageJa: autoTradeBlockReasonJa(),
+      };
+    }
+    if (mode === "demo" && !isDemoBrokerConfigured()) {
+      return {
+        ok: false,
+        refused: true,
+        code: "missing_demo_secrets",
+        messageJa: autoTradeBlockReasonJa(),
+      };
+    }
+    return {
+      ok: false,
+      refused: true,
+      code: "rest_path_unimplemented",
+      messageJa:
+        "OANDA REST 発注は未実装です。MT5 ブリッジ経路を使ってください。",
+    };
+  }
+
+  if (!isMt5BridgeTokenConfigured()) {
+    return {
+      ok: false,
+      refused: true,
+      code: "missing_mt5_bridge_token",
+      messageJa:
+        "MT5_BRIDGE_TOKEN が未設定です。App Secrets に追加してください。",
+    };
+  }
+
+  const symbol = req.instrument.replace(/_/g, "").toUpperCase() || "USDJPY";
+  const intent = await enqueuePlaceMarketIntent({
+    side: req.side,
+    symbol,
+    volume: req.volume,
+    takeProfit: req.takeProfit,
+    stopLoss: req.stopLoss,
+  });
+
   return {
-    ok: false,
-    refused: true,
-    code: "auto_trade_disabled",
-    messageJa:
-      "自動発注クライアントは未実装です。口座モード切替と接続準備のみ完了しています。",
+    ok: true,
+    queued: true,
+    intent,
+    messageJa: "MT5 ブリッジ向けに注文インテントをキューしました。",
   };
 }
 
-/** True only when a future implementation may send orders. Always false today. */
+/** True only when hard-off is lifted and MT5 bridge token is present. */
 export function canPlaceLiveOrders(): boolean {
-  return false;
+  return isAutoTradeEnabled() && isMt5BridgeTokenConfigured();
 }

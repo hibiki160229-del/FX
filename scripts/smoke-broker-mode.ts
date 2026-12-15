@@ -43,19 +43,22 @@ async function main() {
   const liveEp = resolveActiveBrokerEndpoint("live");
   assert.equal(liveEp.apiHost, "https://api-fxtrade.oanda.com");
 
-  const refuse = placeLiveMarketOrder({
+  const refuse = await placeLiveMarketOrder({
     instrument: "USD_JPY",
     units: 1,
     side: "buy",
     mode: "live",
   });
   assert.equal(refuse.ok, false);
-  assert.equal(refuse.refused, true);
-  assert.ok(
-    refuse.code === "auto_trade_hard_off" ||
-      refuse.code === "missing_live_secrets" ||
-      refuse.code === "auto_trade_disabled",
-  );
+  if (!refuse.ok) {
+    assert.equal(refuse.refused, true);
+    assert.ok(
+      refuse.code === "auto_trade_hard_off" ||
+        refuse.code === "missing_live_secrets" ||
+        refuse.code === "missing_mt5_bridge_token" ||
+        refuse.code === "auto_trade_disabled",
+    );
+  }
 
   console.log(
     JSON.stringify({

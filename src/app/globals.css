@@ -2764,6 +2764,26 @@ a {
   color: var(--up, #3ecf8e);
 }
 
+.broker-settings__mt5 {
+  margin: 0 0 1.1rem;
+  padding: 0 0 1rem;
+  border-bottom: 1px solid rgba(158, 196, 210, 0.12);
+}
+
+.broker-settings__mt5-title {
+  margin: 0 0 0.35rem;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: rgba(232, 240, 242, 0.9);
+}
+
+.broker-settings__mt5-lead {
+  margin: 0 0 0.75rem;
+  font-size: 0.82rem;
+  line-height: 1.55;
+  color: rgba(232, 240, 242, 0.58);
+}
+
 .broker-settings__mode {
   margin: 0 0 1rem;
   padding: 0.85rem 0 0.95rem;

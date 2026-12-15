@@ -18,6 +18,18 @@ import {
   oandaBrokerAuthHeaders,
 } from "./config";
 import {
+  executionBackend,
+  isMt5BridgeTokenConfigured,
+  mt5DefaultVolume,
+  mt5ServerLabel,
+} from "./mt5-config";
+import {
+  countIntentsByStatus,
+  isMt5BridgeHeartbeatFresh,
+  loadMt5BridgeState,
+  type Mt5BridgeState,
+} from "./mt5-intents";
+import {
   brokerModeJa,
   loadBrokerAccountMode,
   resolveActiveBrokerEndpoint,
@@ -72,6 +84,27 @@ export type LiveBrokerStatus = {
     demo: ModeSlotStatus;
     live: ModeSlotStatus;
   };
+  /** Preferred live execution path (MT5 bridge; REST optional later). */
+  execution: {
+    backend: "mt5_bridge" | "oanda_rest";
+    backendJa: string;
+    mt5: {
+      bridgeTokenConfigured: boolean;
+      serverLabel: string;
+      defaultVolume: number;
+      heartbeatFresh: boolean;
+      state: Mt5BridgeState;
+      intentCounts: {
+        queued: number;
+        claimed: number;
+        acked: number;
+        failed: number;
+        cancelled: number;
+      };
+      secretsHintJa: string;
+      setupHintJa: string;
+    };
+  };
 };
 
 type OandaAccountSummary = {
@@ -114,6 +147,31 @@ function slotStatus(mode: BrokerAccountMode): ModeSlotStatus {
   };
 }
 
+async function buildExecutionStatus(): Promise<LiveBrokerStatus["execution"]> {
+  const backend = executionBackend();
+  const state = await loadMt5BridgeState();
+  const intentCounts = await countIntentsByStatus();
+  return {
+    backend,
+    backendJa:
+      backend === "mt5_bridge"
+        ? "MT5 Python ブリッジ（推奨）"
+        : "OANDA REST（任意・Gold必要）",
+    mt5: {
+      bridgeTokenConfigured: isMt5BridgeTokenConfigured(),
+      serverLabel: state.mt5Server?.trim() || mt5ServerLabel(),
+      defaultVolume: mt5DefaultVolume(),
+      heartbeatFresh: isMt5BridgeHeartbeatFresh(state),
+      state,
+      intentCounts,
+      secretsHintJa:
+        "Cursor の App Secrets に MT5_BRIDGE_TOKEN を追加し、同じ値を Windows/VPS のブリッジ設定に入れてください。チャットに貼らないでください。",
+      setupHintJa:
+        "OANDA マイページで東京サーバー MT5 スタンダードを作成 → Windows に MT5 を入れてログイン → bridge/mt5 の Python を起動。自動発注はハードオフのままです。",
+    },
+  };
+}
+
 /**
  * Build status without upstream call (secrets presence + prefs + auto-trade off).
  */
@@ -123,6 +181,7 @@ export async function liveBrokerStatusLocal(): Promise<LiveBrokerStatus> {
   const connection: LiveBrokerConnection = ep.credentialsConfigured
     ? "configured"
     : "missing_secrets";
+  const execution = await buildExecutionStatus();
   return {
     broker: LIVE_BROKER_ID,
     brokerLabelJa: LIVE_BROKER_LABEL_JA,
@@ -154,6 +213,7 @@ export async function liveBrokerStatusLocal(): Promise<LiveBrokerStatus> {
       demo: slotStatus("demo"),
       live: slotStatus("live"),
     },
+    execution,
   };
 }
 

@@ -23,6 +23,35 @@ export {
   oandaLiveAuthHeaders,
 } from "./config";
 export {
+  DEFAULT_MT5_SERVER_LABEL,
+  DEFAULT_MT5_VOLUME,
+  MT5_EXECUTION_BACKEND,
+  MT5_SYMBOL_USDJPY,
+  executionBackend,
+  getMt5BridgeToken,
+  isMt5BridgeTokenConfigured,
+  maskMt5Login,
+  mt5DefaultVolume,
+  mt5ServerLabel,
+  requireMt5BridgeToken,
+} from "./mt5-config";
+export {
+  MT5_HEARTBEAT_FRESH_MS,
+  ackIntent,
+  claimQueuedIntents,
+  countIntentsByStatus,
+  enqueuePlaceMarketIntent,
+  isMt5BridgeHeartbeatFresh,
+  loadMt5BridgeState,
+  recordMt5Heartbeat,
+  type EnqueuePlaceMarketInput,
+  type Mt5BridgeState,
+  type Mt5IntentAction,
+  type Mt5IntentSide,
+  type Mt5IntentStatus,
+  type Mt5TradeIntent,
+} from "./mt5-intents";
+export {
   DEFAULT_BROKER_ACCOUNT_MODE,
   brokerModeJa,
   isBrokerAccountMode,
@@ -35,8 +64,10 @@ export {
 export {
   canPlaceLiveOrders,
   placeLiveMarketOrder,
+  type LiveOrderQueued,
   type LiveOrderRefuse,
   type LiveOrderRequest,
+  type LiveOrderResult,
 } from "./orders";
 export {
   credentialSlotsConfigured,
