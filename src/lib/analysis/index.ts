@@ -23,6 +23,8 @@ export {
   isLiveCandidate,
   matchingLiveCandidateIds,
   mergeAutoPromote,
+  mergePreferLocalStickies,
+  selectAllAdopted,
 } from "./promote";
 export type { AnalysisLoopSnapshot, LoopRunState } from "./server-store";
 export {
