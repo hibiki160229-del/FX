@@ -7,6 +7,7 @@ import {
   augmentRankedWithDeskLive,
   defaultCandidateSelection,
   displayRankedCandidates,
+  hydrateCandidateSelection,
   isCandidateChecked,
   isLiveCandidate,
   matchingLiveCandidateIds,
@@ -14,7 +15,10 @@ import {
   mergePreferLocalStickies,
   selectAllAdopted,
 } from "../src/lib/analysis/promote";
-import { promoteCandidates } from "../src/lib/analysis/storage";
+import {
+  promoteCandidates,
+  unionSelectionWithAdopted,
+} from "../src/lib/analysis/storage";
 import type { RankedCandidate } from "../src/lib/analysis/types";
 
 function cand(
@@ -329,6 +333,65 @@ ma.enabled = false;
   assert(
     [...all].some((id) => id.includes("ma_cross")),
     "selectAllAdopted checks every sticky even with empty ranked",
+  );
+}
+
+// 11) FX-135: poll/reload must not wipe non-sticky checks (replace-only bug)
+{
+  const ranked = [
+    cand({
+      id: "bb-live",
+      ruleId: "bb_touch",
+      params: bb.params,
+      passed: true,
+      score: 1,
+    }),
+    cand({
+      id: "bb-seed-7",
+      ruleId: "bb_touch",
+      // Different params from live sticky — not 採用中, only user-checked.
+      params: { period: 18, mult: 2.2 },
+      passed: true,
+      score: 0.7,
+      source: "seed",
+    }),
+    cand({
+      id: "bb-search-12",
+      ruleId: "bb_touch",
+      params: { period: 24, mult: 1.8 },
+      passed: true,
+      score: 0.65,
+      source: "search",
+    }),
+  ];
+  const persisted = new Set(["bb-seed-7", "bb-search-12", "gone-old-id"]);
+  // Bug #100 shape: replace with only stickies → seed/search always unchecked.
+  const replaced = selectAllAdopted(ranked, base);
+  assert(replaced.has("bb-live"), "replace path keeps sticky");
+  assert(!replaced.has("bb-seed-7"), "replace path drops seed (the bug)");
+  assert(!replaced.has("bb-search-12"), "replace path drops search (the bug)");
+
+  const hydrated = hydrateCandidateSelection(ranked, base, persisted);
+  assert(hydrated.has("bb-live"), "hydrate unions sticky");
+  assert(hydrated.has("bb-seed-7"), "hydrate keeps persisted seed check");
+  assert(hydrated.has("bb-search-12"), "hydrate keeps persisted search check");
+  assert(!hydrated.has("gone-old-id"), "hydrate drops ids left the pool");
+
+  // Empty persisted: still checks visible 通過 (not stickies-only).
+  const fresh = hydrateCandidateSelection(ranked, base, new Set());
+  assert(fresh.has("bb-live"), "fresh hydrate includes sticky");
+  assert(fresh.has("bb-seed-7"), "fresh hydrate checks visible seed 通過");
+  assert(fresh.has("bb-search-12"), "fresh hydrate checks visible search 通過");
+
+  const unioned = unionSelectionWithAdopted(
+    new Set(["bb-seed-7"]),
+    selectAllAdopted(ranked, base),
+  );
+  assert(unioned.has("bb-seed-7"), "union keeps prior non-sticky");
+  assert(unioned.has("bb-live"), "union adds sticky");
+  assert(
+    !unioned.has("bb-search-12"),
+    "same-asOf union does not re-add unchecked passers",
   );
 }
 

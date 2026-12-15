@@ -7,6 +7,8 @@ import type { AnalysisRunResult, RankedCandidate } from "./types";
 
 const RULE_KEY = "enmyaku.signals.v1";
 const ANALYSIS_KEY = "enmyaku.analysis.last.v1";
+/** Persisted adopt-queue checkbox ids (survives hard reload). */
+const SELECTED_KEY = "enmyaku.analysis.selected.v1";
 
 export function isRuleSet(v: unknown): v is SignalRuleSet {
   if (!v || typeof v !== "object") return false;
@@ -109,4 +111,45 @@ export function loadLastAnalysis(): AnalysisRunResult | null {
   } catch {
     return null;
   }
+}
+
+export function loadSelectedCandidateIds(): Set<string> {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const raw = window.localStorage.getItem(SELECTED_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(
+      parsed.filter((id): id is string => typeof id === "string" && id.length > 0),
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+export function saveSelectedCandidateIds(ids: Set<string>) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(SELECTED_KEY, JSON.stringify([...ids]));
+  } catch {
+    // quota — ignore
+  }
+}
+
+/** Union adopted stickies into a selection; never drop other checked ids. */
+export function unionSelectionWithAdopted(
+  current: Set<string>,
+  adopted: Set<string>,
+): Set<string> {
+  if (adopted.size === 0) return current;
+  const next = new Set(current);
+  let changed = false;
+  for (const id of adopted) {
+    if (!next.has(id)) {
+      next.add(id);
+      changed = true;
+    }
+  }
+  return changed ? next : current;
 }
