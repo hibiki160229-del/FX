@@ -10,6 +10,7 @@ import {
   hydrateCandidateSelection,
   isCandidateChecked,
   isLiveCandidate,
+  isRuleSet,
   loadLastAnalysis,
   loadSelectedCandidateIds,
   mergePreferLocalStickies,
@@ -19,6 +20,7 @@ import {
   saveSelectedCandidateIds,
   saveSignalRuleSet,
   selectAllAdopted,
+  topDisplayedWinners,
   unionSelectionWithAdopted,
   type AnalysisLoopSnapshot,
   type AnalysisRunResult,
@@ -121,6 +123,8 @@ export function AutoAnalysis({
   const deskSyncedRef = useRef(false);
   /** Hold server rule overwrite for the analysis asOf we just adopted against. */
   const holdServerRulesAsOf = useRef<number | null>(null);
+  /** FX-137 one-shot: adopt visible top-12 once after deploy. */
+  const adoptTopOnceRef = useRef(false);
 
   useEffect(() => {
     ruleSetRef.current = ruleSet;
@@ -408,6 +412,77 @@ export function AutoAnalysis({
     });
   };
 
+  const applyAdoptedWinners = useCallback(
+    (
+      winners: RankedCandidate[],
+      opts?: { flashOk?: string; preferServer?: boolean },
+    ) => {
+      if (!result || winners.length === 0) return;
+      const next = promoteCandidates(
+        ruleSetRef.current,
+        winners,
+        result.ranked,
+      );
+      saveSignalRuleSet(next);
+      onRuleSetChange(next);
+      holdServerRulesAsOf.current = result.asOf;
+      setSelected((prev) => {
+        const live = hydrateCandidateSelection(result.ranked, next, prev);
+        for (const w of winners) live.add(w.id);
+        saveSelectedCandidateIds(live);
+        return live;
+      });
+
+      const unique = new Set(winners.map((w) => w.ruleId)).size;
+      const flashOk =
+        opts?.flashOk ??
+        `表示中 ${winners.length} 件を採用（ルール ${unique} 種・同種は最良パラメータ）`;
+
+      if (opts?.preferServer) {
+        void fetch("/api/analysis/adopt-top", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ limit: 12 }),
+        })
+          .then(async (res) => {
+            if (!res.ok) throw new Error("adopt_top_failed");
+            const json = (await res.json()) as {
+              activeRuleSet?: SignalRuleSet;
+              winnerCount?: number;
+              uniqueRuleIds?: string[];
+            };
+            if (json.activeRuleSet && isRuleSet(json.activeRuleSet)) {
+              saveSignalRuleSet(json.activeRuleSet);
+              onRuleSetChange(json.activeRuleSet);
+            }
+            showFlash(
+              `表示中 ${json.winnerCount ?? winners.length} 件をサーバー採用（ルール ${json.uniqueRuleIds?.length ?? unique} 種）`,
+            );
+            void refreshStatus();
+          })
+          .catch(() => {
+            void syncRulesToServer(next).then((ok) => {
+              showFlash(
+                ok
+                  ? flashOk
+                  : `${winners.length} 件を端末に反映（サーバー保存に失敗 — 再試行されます）`,
+              );
+            });
+          });
+        return;
+      }
+
+      void syncRulesToServer(next).then((ok) => {
+        showFlash(
+          ok
+            ? flashOk
+            : `${winners.length} 件を端末に反映（サーバー保存に失敗 — 再試行されます）`,
+        );
+      });
+    },
+    [onRuleSetChange, refreshStatus, result, showFlash, syncRulesToServer],
+  );
+
   const promoteSelected = () => {
     if (!result) return;
     // Include live sticky rows (incl. desk-live placeholders after reload).
@@ -419,25 +494,42 @@ export function AutoAnalysis({
       showFlash("採用する候補を選んでください");
       return;
     }
-    const next = promoteCandidates(ruleSetRef.current, winners, result.ranked);
-    saveSignalRuleSet(next);
-    onRuleSetChange(next);
-    holdServerRulesAsOf.current = result.asOf;
-    // Keep every previously checked id + winners + new stickies (no wipe).
-    const live = hydrateCandidateSelection(result.ranked, next, selected);
-    for (const w of winners) live.add(w.id);
-    saveSelectedCandidateIds(live);
-    setSelected(live);
-    void syncRulesToServer(next).then((ok) => {
-      if (ok) {
-        showFlash(`${winners.length} 件のルールをシグナルに反映しました`);
-      } else {
-        showFlash(
-          `${winners.length} 件を端末に反映（サーバー保存に失敗 — 再試行されます）`,
-        );
-      }
+    applyAdoptedWinners(winners, {
+      flashOk: `${winners.length} 件のルールをシグナルに反映しました`,
     });
   };
+
+  const promoteAllDisplayed = useCallback(() => {
+    if (!result) return;
+    const winners = topDisplayedWinners(result.ranked, ruleSetRef.current, 12);
+    if (winners.length === 0) {
+      showFlash("採用できる表示中候補がありません");
+      return;
+    }
+    applyAdoptedWinners(winners, { preferServer: true });
+  }, [applyAdoptedWinners, result, showFlash]);
+
+  // FX-137: once after deploy, durable-adopt visible top-12 (「一旦全部使用」).
+  useEffect(() => {
+    if (!rulesReady || !result || adoptTopOnceRef.current) return;
+    try {
+      if (window.localStorage.getItem("enmyaku.adoptTop12.fx137") === "1") {
+        adoptTopOnceRef.current = true;
+        return;
+      }
+    } catch {
+      // ignore quota / private mode
+    }
+    const winners = topDisplayedWinners(result.ranked, ruleSetRef.current, 12);
+    if (winners.length === 0) return;
+    adoptTopOnceRef.current = true;
+    applyAdoptedWinners(winners, { preferServer: true });
+    try {
+      window.localStorage.setItem("enmyaku.adoptTop12.fx137", "1");
+    } catch {
+      // ignore
+    }
+  }, [rulesReady, result, applyAdoptedWinners]);
 
   const promotePack = () => {
     if (!result) return;
@@ -564,6 +656,13 @@ export function AutoAnalysis({
             <button
               type="button"
               className="btn btn--primary"
+              onClick={promoteAllDisplayed}
+            >
+              表示中をすべて採用
+            </button>
+            <button
+              type="button"
+              className="btn btn--ghost"
               onClick={promotePack}
             >
               推奨パックを再適用

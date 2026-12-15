@@ -26,6 +26,7 @@ export {
   hydrateCandidateSelection,
   mergePreferLocalStickies,
   selectAllAdopted,
+  topDisplayedWinners,
 } from "./promote";
 export type { AnalysisLoopSnapshot, LoopRunState } from "./server-store";
 export {
