@@ -66,11 +66,19 @@ export async function GET() {
     listFixedPnlSnapshots(),
     getFixedPnlWipeEpoch(),
   ]);
-  return NextResponse.json({
-    items,
-    wipeEpoch,
-    asOf: Date.now(),
-  });
+  return NextResponse.json(
+    {
+      items,
+      wipeEpoch,
+      asOf: Date.now(),
+    },
+    {
+      headers: {
+        "Cache-Control": "no-store, no-cache, must-revalidate",
+        Pragma: "no-cache",
+      },
+    },
+  );
 }
 
 export async function POST(req: Request) {

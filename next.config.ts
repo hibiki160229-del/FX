@@ -10,6 +10,22 @@ const nextConfig: NextConfig = {
     // and the browser then drops the stylesheet. Inlined styles still apply.
     inlineCss: true,
   },
+  async headers() {
+    // Desk sync APIs must never be CDN/browser cached empty after keepalive writes.
+    const noStore = [
+      {
+        key: "Cache-Control",
+        value: "no-store, no-cache, must-revalidate",
+      },
+      { key: "Pragma", value: "no-cache" },
+    ];
+    return [
+      { source: "/api/signals/recent", headers: noStore },
+      { source: "/api/signals/notice", headers: noStore },
+      { source: "/api/pnl/fixed", headers: noStore },
+      { source: "/sw.js", headers: noStore },
+    ];
+  },
 };
 
 export default nextConfig;

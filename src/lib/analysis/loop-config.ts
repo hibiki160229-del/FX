@@ -29,9 +29,16 @@ export const PRICING_RATE_LIMIT = { limit: 120, windowMs: 60_000 };
 /** Tick / status keepalive: max per client per window. */
 export const TICK_RATE_LIMIT = { limit: 30, windowMs: 60_000 };
 
-/** Client status poll / keepalive while desk is open. */
+/** Client status poll while desk is open (rules / loop snapshot). */
 export const ANALYSIS_STATUS_POLL_MS = 30_000;
-export const ANALYSIS_KEEPALIVE_MS = 45_000;
+
+/**
+ * Client analysis/tick keepalive while desk is open.
+ * Match ANALYSIS_INTERVAL_MS (~5 min) — open-desk OHLCV / recent sync already
+ * densify notices + PnL; hammering tick every ~45s burned rate limit without
+ * making closed-app state show any sooner.
+ */
+export const ANALYSIS_KEEPALIVE_MS = ANALYSIS_INTERVAL_MS;
 
 /** Scheduler wake interval (checks due; actual run uses ANALYSIS_INTERVAL_MS). */
 export const ANALYSIS_SCHEDULER_CHECK_MS = 30_000;

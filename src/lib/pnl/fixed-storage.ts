@@ -122,7 +122,8 @@ export function saveFixedPnlLocal(items: FixedPnlLocalRow[]) {
 /**
  * Union by key — first writer wins (sticky freeze).
  * `base` is kept on conflict; `incoming` only fills missing keys.
- * Prevents keepalive/server rewrites from clobbering a fuller local cache.
+ * Desk sync passes server rows as `base` so closed-app freezes show promptly;
+ * local fills only keys the server has not stored (accidental empty remote).
  */
 export function mergeFixedPnlRows(
   base: FixedPnlLocalRow[],

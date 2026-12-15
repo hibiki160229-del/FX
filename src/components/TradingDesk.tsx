@@ -37,6 +37,10 @@ import {
 } from "@/lib/notices";
 import { isUsableMark } from "@/lib/paper/zones";
 import {
+  adoptFloatingPnlState,
+  adoptServerMarkShell,
+} from "@/lib/pnl/adopt-floating";
+import {
   applyFixedPnlWipeEpoch,
   loadFixedPnlLocal,
   loadFixedPnlWipeEpoch,
@@ -52,6 +56,8 @@ import {
   DESK_OHLCV_INTERVAL,
   DESK_OHLCV_RANGE,
   DESK_POLL_MS,
+  DESK_RECENT_HIDDEN_POLL_MS,
+  DESK_RECENT_POLL_MS,
   intervalLabelJa,
   LIVE_FRESH_MS,
   LIVE_HIDDEN_POLL_MS,
@@ -141,12 +147,19 @@ export function TradingDesk({ initial }: Props) {
     if (cachedFixed.length > 0) {
       setRemoteFixed(cachedFixed as FixedPnlRemoteRow[]);
     }
+    // Refresh an already-registered SW so activate clears stale caches after publish.
+    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+      void navigator.serviceWorker.getRegistration().then((reg) => {
+        if (reg) void reg.update();
+      });
+    }
   }, []);
 
   // Pull server お知らせ + fixed/floating PnL (cross-device; localStorage is per-browser).
   // Also push this device's local feed once so phone can catch up after deploy.
   useEffect(() => {
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
 
     const uploadLocal = async (local: SignalNotice[]) => {
       if (uploadedLocalNotices.current || local.length === 0) return;
@@ -226,7 +239,7 @@ export function TradingDesk({ initial }: Props) {
         serverMark?: number | null;
         serverMarkAt?: number | null;
         watcherAt?: number | null;
-      }>("/api/signals/recent", { cache: "no-store" });
+      }>("/api/signals/recent");
       if (cancelled) return;
       if (!result.ok) {
         setNoticeSync(
@@ -265,41 +278,57 @@ export function TradingDesk({ initial }: Props) {
         const remoteFixedRows = Array.isArray(result.data.fixedPnl)
           ? (result.data.fixedPnl as FixedPnlLocalRow[])
           : [];
-        // Keep local when server is empty (accidental wipe guard).
-        const mergedFixed = mergeFixedPnlRows(localFixed, remoteFixedRows);
+        // Server sticky freezes win on conflict; local only fills keys the
+        // server has not stored yet (accidental empty remote still keeps local).
+        const mergedFixed = mergeFixedPnlRows(remoteFixedRows, localFixed);
         saveFixedPnlLocal(mergedFixed);
         setRemoteFixed(mergedFixed as FixedPnlRemoteRow[]);
         await uploadLocalFixedOnce(remoteFixedRows, localFixed);
       }
       if (cancelled) return;
-      if (result.data.floatingPnl && isUsableMark(result.data.floatingPnl.mark)) {
-        // Keep full server open-MTM rows (シグナル仮損益). Do not replace with a
-        // mark-only shell — that wiped visible rows while keepalive still had them.
-        setRemoteFloating(result.data.floatingPnl);
+      if (result.data.floatingPnl) {
+        setRemoteFloating((prev) =>
+          adoptFloatingPnlState(prev, result.data.floatingPnl),
+        );
       } else if (
         result.data.serverMark != null &&
         isUsableMark(result.data.serverMark)
       ) {
-        setRemoteFloating((prev) => ({
-          mark: result.data.serverMark as number,
-          updatedAt: result.data.serverMarkAt ?? Date.now(),
-          // Preserve prior open rows if this response omitted floatingPnl.
-          signals: prev?.signals ?? [],
-          positions: prev?.positions ?? [],
-        }));
+        setRemoteFloating((prev) =>
+          adoptServerMarkShell(
+            prev,
+            result.data.serverMark as number,
+            result.data.serverMarkAt ?? Date.now(),
+          ),
+        );
       }
     };
 
-    void sync();
-    const id = window.setInterval(() => void sync(), 30_000);
+    const schedule = (ms: number) => {
+      if (cancelled) return;
+      timer = setTimeout(() => {
+        void sync().finally(() => {
+          const hidden =
+            typeof document !== "undefined" &&
+            document.visibilityState === "hidden";
+          schedule(
+            hidden ? DESK_RECENT_HIDDEN_POLL_MS : DESK_RECENT_POLL_MS,
+          );
+        });
+      }, ms);
+    };
+
+    void sync().finally(() => schedule(DESK_RECENT_POLL_MS));
     const onVis = () => {
-      if (document.visibilityState === "visible") void sync();
+      if (document.visibilityState !== "visible") return;
+      if (timer) clearTimeout(timer);
+      void sync().finally(() => schedule(DESK_RECENT_POLL_MS));
     };
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener("focus", onVis);
     return () => {
       cancelled = true;
-      window.clearInterval(id);
+      if (timer) clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("focus", onVis);
     };
