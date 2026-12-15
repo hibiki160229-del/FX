@@ -8,6 +8,9 @@ import {
   HERO_OHLCV_RANGE,
 } from "@/lib/realtime/config";
 
+/** Always fresh HTML after publish — avoid CDN shells that lag sticky PnL UI. */
+export const dynamic = "force-dynamic";
+
 export default async function Home() {
   const [deskInitial, heroInitial] = await Promise.all([
     fetchUsdJpyOhlcv(DESK_OHLCV_RANGE, DESK_OHLCV_INTERVAL),

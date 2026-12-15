@@ -98,6 +98,8 @@ export function PushEnable({ watcherAt = null }: Props) {
         return;
       }
       const reg = await navigator.serviceWorker.register("/sw.js");
+      // Pick up network-only SW (clears stale Cache Storage after publish).
+      void reg.update();
       await navigator.serviceWorker.ready;
 
       const perm = await Notification.requestPermission();

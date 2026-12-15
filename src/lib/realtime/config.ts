@@ -9,6 +9,16 @@
 /** Client chart / signal OHLCV poll while the desk tab is visible. */
 export const DESK_POLL_MS = 30_000; // 30s (within 15–60s)
 
+/**
+ * Client poll for /api/signals/recent (お知らせ / 固定仮損益 / シグナル仮損益).
+ * Align with closed-app dense MTM (~15s) so server freezes show promptly
+ * without waiting a full DESK_POLL_MS after keepalive upserts.
+ */
+export const DESK_RECENT_POLL_MS = 15_000;
+
+/** Hidden-tab recent sync — still catch up without hammering the gate. */
+export const DESK_RECENT_HIDDEN_POLL_MS = 60_000;
+
 /** Pause OHLCV polling when the tab is hidden this long before the next tick. */
 export const DESK_HIDDEN_POLL_MS = 120_000;
 
