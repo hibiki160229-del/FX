@@ -56,8 +56,9 @@ export function resetSignalRuleSet(): SignalRuleSet {
 export function promoteCandidates(
   current: SignalRuleSet,
   winners: RankedCandidate[],
-  _rankedScope?: RankedCandidate[],
+  rankedScope?: RankedCandidate[],
 ): SignalRuleSet {
+  void rankedScope;
   const byId = new Map<RuleId, RankedCandidate>();
   for (const w of winners) {
     const prev = byId.get(w.ruleId);

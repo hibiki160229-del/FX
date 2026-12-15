@@ -8,10 +8,7 @@ import {
   type EntryAlert,
   type RuleBtSnapshot,
 } from "@/lib/alerts";
-import {
-  ensureAnalysisStoreHydrated,
-  getAnalysisStore,
-} from "@/lib/analysis/server-store";
+import { ensureAnalysisStoreHydrated } from "@/lib/analysis/server-store";
 import type { RuleId } from "@/lib/signals";
 import { fetchUsdJpyOhlcv } from "@/lib/data/fetch-ohlcv";
 import {

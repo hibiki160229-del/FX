@@ -5,6 +5,7 @@ import {
   ANALYSIS_KEEPALIVE_MS,
   ANALYSIS_STATUS_POLL_MS,
   defaultCandidateSelection,
+  displayRankedCandidates,
   isLiveCandidate,
   loadLastAnalysis,
   matchingLiveCandidateIds,
@@ -103,6 +104,8 @@ export function AutoAnalysis({
   const onRuleSetChangeRef = useRef(onRuleSetChange);
   /** Skip status auto-apply until desk stickies have been PUT once. */
   const deskSyncedRef = useRef(false);
+  /** Hold server rule overwrite for the analysis asOf we just adopted against. */
+  const holdServerRulesAsOf = useRef<number | null>(null);
 
   useEffect(() => {
     ruleSetRef.current = ruleSet;
@@ -149,15 +152,25 @@ export function AutoAnalysis({
         snapshot.asOf != null &&
         snapshot.asOf !== appliedAsOf.current
       ) {
-        liveRules = snapshot.activeRuleSet;
-        if (!ruleSetsEqual(liveRules, ruleSetRef.current)) {
-          saveSignalRuleSet(liveRules);
-          onRuleSetChangeRef.current(liveRules);
-          showFlash(
-            `常時分析がルールを更新 — ${snapshot.promotedCount} 件有効`,
-          );
+        // Same analysis generation as a just-finished user adopt: keep local
+        // stickies (status may still carry a pre-PUT activeRuleSet).
+        if (
+          holdServerRulesAsOf.current != null &&
+          snapshot.asOf === holdServerRulesAsOf.current
+        ) {
+          appliedAsOf.current = snapshot.asOf;
+        } else {
+          holdServerRulesAsOf.current = null;
+          liveRules = snapshot.activeRuleSet;
+          if (!ruleSetsEqual(liveRules, ruleSetRef.current)) {
+            saveSignalRuleSet(liveRules);
+            onRuleSetChangeRef.current(liveRules);
+            showFlash(
+              `常時分析がルールを更新 — ${snapshot.promotedCount} 件有効`,
+            );
+          }
+          appliedAsOf.current = snapshot.asOf;
         }
-        appliedAsOf.current = snapshot.asOf;
       }
 
       // Seed checkboxes from sticky/live rules — not from a fresh top-5
@@ -339,11 +352,15 @@ export function AutoAnalysis({
       showFlash("採用する候補を選んでください");
       return;
     }
-    // Scope = full ranked list so unchecked rule ids in the list are dropped.
     const next = promoteCandidates(ruleSetRef.current, winners, result.ranked);
     saveSignalRuleSet(next);
     onRuleSetChange(next);
-    setSelected(matchingLiveCandidateIds(result.ranked, next));
+    holdServerRulesAsOf.current = result.asOf;
+    // Keep the rows the user just adopted checked (winner ids), plus any
+    // other exact live matches — don't rely only on top-N / live-active ids.
+    const live = matchingLiveCandidateIds(result.ranked, next);
+    for (const w of winners) live.add(w.id);
+    setSelected(live);
     void syncRulesToServer(next).then((ok) => {
       if (ok) {
         showFlash(`${winners.length} 件のルールをシグナルに反映しました`);
@@ -359,6 +376,7 @@ export function AutoAnalysis({
     if (!result) return;
     const next = promoteSuggested(result.suggestedRuleSet);
     onRuleSetChange(next);
+    holdServerRulesAsOf.current = result.asOf;
     setSelected(matchingLiveCandidateIds(result.ranked, next));
     void syncRulesToServer(next).then((ok) => {
       showFlash(
@@ -369,7 +387,9 @@ export function AutoAnalysis({
     });
   };
 
-  const top = result?.ranked.slice(0, 12) ?? [];
+  const top = result
+    ? displayRankedCandidates(result.ranked, ruleSet, 12)
+    : [];
   const activeSummary = ruleSet.rules
     .filter((r) => r.enabled)
     .map((r) => r.labelJa)
