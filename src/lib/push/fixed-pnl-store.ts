@@ -101,7 +101,7 @@ export async function listFixedPnlSnapshots(): Promise<FixedPnlSnapshot[]> {
   const rows = await sql<{ payload: unknown }>(
     `select payload from fixed_pnl_snapshots
      where key <> $1
-     order by when_ms desc
+     order by updated_at_ms desc
      limit $2`,
     [FIXED_PNL_WIPE_META_KEY, FIXED_PNL_HISTORY_MAX * 2],
   );
@@ -112,7 +112,7 @@ export async function listFixedPnlSnapshots(): Promise<FixedPnlSnapshot[]> {
     .filter((n) => isNoticeSideFixedKey(n.key, n.kind))
     .filter((n) => n.when >= wipeEpoch)
     .map(normalizeSnapshot)
-    .sort((a, b) => b.when - a.when)
+    .sort((a, b) => b.updatedAt - a.updatedAt || b.when - a.when)
     .slice(0, FIXED_PNL_HISTORY_MAX);
 }
 
@@ -145,8 +145,28 @@ export async function upsertFixedPnlSnapshots(
     );
     const prev = prevRows[0] ? parsePayload(prevRows[0].payload) : null;
     const prevNorm = prev ? normalizeSnapshot(prev) : null;
-    // Sticky: never overwrite an existing freeze (admin wipe clears instead).
-    if (prevNorm) continue;
+    if (prevNorm) {
+      // Sticky pnl/zone/valuedAt. One settle upgrade only: notice-time stamp
+      // (`updatedAt === when`, often from catch-up) → later real freeze time.
+      // Stops past calendar days from staying wrong / flipping on every device.
+      if (
+        prevNorm.updatedAt === prevNorm.when &&
+        next.updatedAt > prevNorm.updatedAt
+      ) {
+        const upgraded: FixedPnlSnapshot = {
+          ...prevNorm,
+          updatedAt: next.updatedAt,
+        };
+        await sql(
+          `update fixed_pnl_snapshots
+           set payload = $2::jsonb, updated_at_ms = $3
+           where key = $1`,
+          [upgraded.key, JSON.stringify(upgraded), upgraded.updatedAt],
+        );
+        upserted += 1;
+      }
+      continue;
+    }
     upserted += 1;
     await sql(
       `insert into fixed_pnl_snapshots (key, payload, when_ms, updated_at_ms)
@@ -155,13 +175,15 @@ export async function upsertFixedPnlSnapshots(
       [next.key, JSON.stringify(next), next.when, next.updatedAt],
     );
   }
+  // Soft-trim by settle time (updated_at_ms), not notice when_ms — trimming by
+  // notice age was deleting older-signal freezes and rewriting past day nets.
   await sql(
     `delete from fixed_pnl_snapshots
      where key <> $1
        and key not in (
          select key from fixed_pnl_snapshots
          where key <> $1
-         order by when_ms desc
+         order by updated_at_ms desc
          limit $2
        )`,
     [FIXED_PNL_WIPE_META_KEY, FIXED_PNL_HISTORY_MAX],
