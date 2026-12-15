@@ -1,8 +1,12 @@
 import type { EntryAlert } from "@/lib/alerts";
-import { isOnOrAfterNoticeCutoff } from "@/lib/notices/cutoff";
+import {
+  isOnOrAfterNoticeCutoff,
+  NOTICE_FEED_FROM_MS,
+} from "@/lib/notices/cutoff";
 import { zoneAwarePnl } from "@/lib/paper/pnl";
 import { openMarket, type OpenMarketOpts } from "@/lib/paper/broker";
 import { isUsableMark } from "@/lib/paper/zones";
+import { carryForwardFloatingSignals } from "@/lib/pnl/floating-carry";
 import {
   getFixedPnlWipeEpoch,
   listFixedPnlSnapshots,
@@ -10,6 +14,7 @@ import {
   type FixedPnlSnapshot,
 } from "@/lib/push/fixed-pnl-store";
 import {
+  loadFloatingPnlState,
   saveFloatingPnlState,
   type FloatingPnlState,
   type FloatingSignalRow,
@@ -170,8 +175,13 @@ export async function manageOpenPaper(
   const snapshots: FixedPnlSnapshot[] = [];
   const floatingSignals: FloatingSignalRow[] = [];
   const wipeEpoch = await getFixedPnlWipeEpoch();
+  const [notices, existing, prevFloating] = await Promise.all([
+    listServerNotices(),
+    listFixedPnlSnapshots(),
+    loadFloatingPnlState(),
+  ]);
+  const existingKeys = new Set(existing.map((r) => r.key));
 
-  const notices = await listServerNotices();
   for (const n of notices) {
     if (!isOnOrAfterNoticeCutoff(n.receivedAt)) continue;
     // Pre-wipe notices must not float then vanish on TP/SL — same gate as 固定仮損益.
@@ -191,8 +201,22 @@ export async function manageOpenPaper(
     floatingSignals.push(floatingFromNotice(n, z.pnl, z.move, z.valuedAt));
   }
 
-  const existing = await listFixedPnlSnapshots();
-  const existingKeys = new Set(existing.map((r) => r.key));
+  // Notice feed is capped (MAX 40). Open rows that aged out of that table
+  // must stay in floating until TP/SL — otherwise シグナル仮損益 shrinks.
+  // Include this-tick notice freezes so carry does not double-emit them.
+  const dropKeys = new Set(existingKeys);
+  for (const s of snapshots) dropKeys.add(s.key);
+  const carried = carryForwardFloatingSignals({
+    mark,
+    lots: AUTO_SIGNAL_LOTS,
+    fromNotices: floatingSignals,
+    prev: prevFloating?.signals,
+    fixedKeys: dropKeys,
+    wipeEpoch,
+    cutoffMs: NOTICE_FEED_FROM_MS,
+  });
+  snapshots.push(...carried.newlyFrozen);
+
   const signalFrozen: SignalFrozenFill[] = snapshots
     .filter((s) => !existingKeys.has(s.key))
     .map((s) => ({
@@ -211,9 +235,7 @@ export async function manageOpenPaper(
   const floating = await saveFloatingPnlState({
     mark,
     updatedAt: Date.now(),
-    signals: floatingSignals
-      .sort((a, b) => b.when - a.when)
-      .slice(0, 12),
+    signals: carried.signals,
     positions: [],
   });
 

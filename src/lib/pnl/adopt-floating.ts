@@ -1,13 +1,36 @@
 import { isUsableMark } from "@/lib/paper/zones";
-import type { FloatingPnlState } from "@/lib/push/floating-pnl-store";
+import type {
+  FloatingPnlState,
+  FloatingPositionRow,
+  FloatingSignalRow,
+} from "@/lib/push/floating-pnl-store";
+import { FLOATING_SIGNAL_SOFT_CAP } from "@/lib/pnl/floating-carry";
+
+function mergeByKey<T extends { key: string }>(
+  prev: T[],
+  incoming: T[],
+  cap: number,
+): T[] {
+  const map = new Map<string, T>();
+  for (const row of prev) map.set(row.key, row);
+  for (const row of incoming) map.set(row.key, row);
+  return [...map.values()]
+    .sort((a, b) => {
+      const aw = "when" in a ? Number((a as { when: number }).when) : 0;
+      const bw = "when" in b ? Number((b as { when: number }).when) : 0;
+      return bw - aw;
+    })
+    .slice(0, cap);
+}
 
 /**
  * Adopt a server floating / open-MTM snapshot into desk state.
  *
- * Empty or thinner server payloads must not wipe a richer in-memory view —
- * that flicker made シグナル仮損益 vanish after a cold keepalive tick or
- * process restart, then reappear on the next densify. Prefer non-empty
- * signal rows; refresh mark from the newer snapshot when both exist.
+ * Empty *or thinner* server payloads must not wipe richer in-memory open
+ * rows — cold keepalive / notice-cap rebuilds often return a usable mark
+ * with a subset of signals, which made シグナル仮損益 shrink then refill.
+ * Union by key (incoming wins on overlap); refresh mark from the newer
+ * snapshot when both exist.
  */
 export function adoptFloatingPnlState(
   prev: FloatingPnlState | null,
@@ -18,30 +41,32 @@ export function adoptFloatingPnlState(
   }
   if (!prev) return incoming;
 
-  const incomingSignals = Array.isArray(incoming.signals)
+  const incomingSignals: FloatingSignalRow[] = Array.isArray(incoming.signals)
     ? incoming.signals
     : [];
-  const prevSignals = Array.isArray(prev.signals) ? prev.signals : [];
+  const prevSignals: FloatingSignalRow[] = Array.isArray(prev.signals)
+    ? prev.signals
+    : [];
+  const incomingPositions: FloatingPositionRow[] = Array.isArray(
+    incoming.positions,
+  )
+    ? incoming.positions
+    : [];
+  const prevPositions: FloatingPositionRow[] = Array.isArray(prev.positions)
+    ? prev.positions
+    : [];
 
-  if (incomingSignals.length > 0) {
-    return incoming;
-  }
-
-  // Incoming mark-only / empty open book: keep prior open rows so the panel
-  // does not flash empty while closed-app MTM is still catching up.
-  if (prevSignals.length > 0) {
-    const markNewer = incoming.updatedAt >= prev.updatedAt;
-    return {
-      mark: markNewer ? incoming.mark : prev.mark,
-      updatedAt: Math.max(incoming.updatedAt, prev.updatedAt),
-      signals: prevSignals,
-      positions: Array.isArray(incoming.positions)
-        ? incoming.positions
-        : (prev.positions ?? []),
-    };
-  }
-
-  return incoming;
+  const markNewer = incoming.updatedAt >= prev.updatedAt;
+  return {
+    mark: markNewer ? incoming.mark : prev.mark,
+    updatedAt: Math.max(incoming.updatedAt, prev.updatedAt),
+    signals: mergeByKey(
+      prevSignals,
+      incomingSignals,
+      FLOATING_SIGNAL_SOFT_CAP,
+    ),
+    positions: mergeByKey(prevPositions, incomingPositions, FLOATING_SIGNAL_SOFT_CAP),
+  };
 }
 
 /**
