@@ -1,6 +1,6 @@
 /**
  * Pass76: 4h BB fine around 22×2.5 + RSI asymmetric + inside_bar hunt + P75 leftovers.
- * Floors: trades≥4, MDD≤25%, WR≥50%, totalReturn>0 (prefer n≥20). Yahoo USD/JPY.
+ * Floors: trades≥50, MDD≤25%, WR≥55%, totalReturn>0. Yahoo USD/JPY.
  */
 import { mkdirSync, writeFileSync } from "fs";
 import { fetchUsdJpyOhlcv } from "../src/lib/data/fetch-ohlcv";

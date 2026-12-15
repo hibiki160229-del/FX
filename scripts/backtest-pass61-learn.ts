@@ -1,6 +1,6 @@
 /**
  * Pass61: 幻冬舎GO 7STEP + BB21 guides + YT leftovers; active demote recheck.
- * Floors: trades≥4, MDD≤25%, WR≥50%, totalReturn>0 (prefer n≥20). Yahoo USD/JPY.
+ * Floors: trades≥50, MDD≤25%, WR≥55%, totalReturn>0. Yahoo USD/JPY.
  * Stated TF for 7STEP: 15m (+ H1/4h confirm) — BT thickly on 15m, also short TFs.
  */
 import { mkdirSync, writeFileSync } from "fs";

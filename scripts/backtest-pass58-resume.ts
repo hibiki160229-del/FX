@@ -1,6 +1,6 @@
 /**
  * Pass58 resume: short-TF + HOLD candidate sweep after learning idle.
- * Floors: trades≥4, MDD≤25%, WR≥50%, totalReturn>0 (prefer n≥20).
+ * Floors: trades≥50, MDD≤25%, WR≥55%, totalReturn>0.
  * Prefers Twelve Data when probe OK; else Yahoo fallback.
  */
 import { mkdirSync, writeFileSync } from "fs";
@@ -421,7 +421,7 @@ async function main() {
         Number(b.score) - Number(a.score) || Number(b.ret) - Number(a.ret),
     );
 
-  // Promote suggestions: new keepers on short TFs with preferN, or n≥4 if no preferN rival already covers same rule family
+  // Promote suggestions: new keepers on short TFs with preferN, or n≥50 if no preferN rival already covers same rule family
   const promoteHints: Array<Record<string, unknown>> = [];
   for (const tf of ["1m", "5m", "15m", "30m"]) {
     const tfKeepers = newKeepers.filter((r) => r.tf === tf);

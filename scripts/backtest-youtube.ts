@@ -1,6 +1,6 @@
 /**
  * Offline multi-TF backtest for YouTube / desk rule candidates on USD/JPY.
- * Floors: trades≥4, MDD≤25%, WR≥50%, totalReturn>0 (prefer n≥20).
+ * Floors: trades≥50, MDD≤25%, WR≥55%, totalReturn>0.
  *
  * Data source:
  *   - TWELVE_DATA_API_KEY set → Twelve Data (prefer ~1y; 1m via paging,

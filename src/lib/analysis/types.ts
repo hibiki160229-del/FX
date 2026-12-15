@@ -24,21 +24,20 @@ export type ScoreFloors = {
 };
 
 /**
- * Hard keep floors (user prefs 2026-11-28):
- * - trades ≥ 4, MDD ≤ 25%
- * - high WR ≥ 50%
+ * Hard keep floors (user prefs 2026-12-15 / FX-136):
+ * - trades ≥ 50, MDD ≤ 25%
+ * - high WR ≥ 55%
  * - totalReturn > 0 (minReturn: 0 exclusive)
- * Prefer n ≥ 20 when the sample allows (promotion policy; not a hard floor).
  */
 export const DEFAULT_SCORE_FLOORS: ScoreFloors = {
-  minTrades: 4,
+  minTrades: 50,
   maxDrawdown: 0.25,
-  minWinRate: 0.5,
+  minWinRate: 0.55,
   minReturn: 0,
 };
 
 /** Soft preference for promote / pack enable when sample is large enough. */
-export const PREFERRED_MIN_TRADES = 20;
+export const PREFERRED_MIN_TRADES = 50;
 
 export type RuleCandidate = {
   id: string;
