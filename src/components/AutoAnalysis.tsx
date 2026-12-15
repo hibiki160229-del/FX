@@ -4,8 +4,10 @@ import {
   ANALYSIS_INTERVAL_MS,
   ANALYSIS_KEEPALIVE_MS,
   ANALYSIS_STATUS_POLL_MS,
+  augmentRankedWithDeskLive,
   defaultCandidateSelection,
   displayRankedCandidates,
+  isCandidateChecked,
   isLiveCandidate,
   loadLastAnalysis,
   matchingLiveCandidateIds,
@@ -173,11 +175,19 @@ export function AutoAnalysis({
         }
       }
 
-      // Seed checkboxes from sticky/live rules — not from a fresh top-5
-      // passer list that ignores what is already adopted.
+      // On new analysis asOf: sync selection to live matches. Never wipe an
+      // existing sticky selection down to an unrelated top-5 passer list —
+      // that is what made checks vanish "a little later" after adopt.
       if (analysis && analysis.asOf !== selectedAsOf.current) {
         selectedAsOf.current = analysis.asOf;
-        setSelected(defaultCandidateSelection(analysis.ranked, liveRules));
+        const live = matchingLiveCandidateIds(analysis.ranked, liveRules);
+        if (live.size > 0) {
+          setSelected(live);
+        } else if (!liveRules.rules.some((r) => r.enabled)) {
+          setSelected(defaultCandidateSelection(analysis.ranked, liveRules));
+        }
+        // else: keep current selected; live rows still render checked via
+        // isCandidateChecked → isLiveCandidate.
       }
     },
     [showFlash],
@@ -347,7 +357,11 @@ export function AutoAnalysis({
 
   const promoteSelected = () => {
     if (!result) return;
-    const winners = result.ranked.filter((r) => selected.has(r.id));
+    // Include live sticky rows (incl. desk-live placeholders after reload).
+    const pool = augmentRankedWithDeskLive(result.ranked, ruleSetRef.current);
+    const winners = pool.filter(
+      (r) => selected.has(r.id) || isLiveCandidate(r, ruleSetRef.current),
+    );
     if (winners.length === 0) {
       showFlash("採用する候補を選んでください");
       return;
@@ -357,7 +371,7 @@ export function AutoAnalysis({
     onRuleSetChange(next);
     holdServerRulesAsOf.current = result.asOf;
     // Keep the rows the user just adopted checked (winner ids), plus any
-    // other exact live matches — don't rely only on top-N / live-active ids.
+    // other exact live matches — including desk-live ids after reload.
     const live = matchingLiveCandidateIds(result.ranked, next);
     for (const w of winners) live.add(w.id);
     setSelected(live);
@@ -519,7 +533,7 @@ export function AutoAnalysis({
                 <label className="auto__check">
                   <input
                     type="checkbox"
-                    checked={selected.has(r.id)}
+                    checked={isCandidateChecked(r, ruleSet, selected)}
                     onChange={() => toggle(r.id)}
                     aria-label={
                       live

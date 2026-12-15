@@ -4,8 +4,10 @@
  */
 import { DEFAULT_RULE_SET } from "../src/lib/signals/definitions";
 import {
+  augmentRankedWithDeskLive,
   defaultCandidateSelection,
   displayRankedCandidates,
+  isCandidateChecked,
   isLiveCandidate,
   matchingLiveCandidateIds,
   mergeAutoPromote,
@@ -230,6 +232,78 @@ ma.enabled = false;
   const shown = displayRankedCandidates(ranked, base, 3);
   assert(shown.some((r) => r.id === "bb-live"), "live bb pinned into display window");
   assert(shown[0]!.id === "bb-live", "live row sorted ahead of higher-score non-live");
+}
+
+// 8) Delayed asOf reseed must not invent top-5 when stickies exist; desk-live
+// fills the selection instead — and isLive keeps rows checked.
+{
+  const stickyOnly = structuredClone(base);
+  // Enable a rule whose exact params are NOT in ranked
+  const bounce = stickyOnly.rules.find((r) => r.id === "ma_bounce")!;
+  bounce.enabled = true;
+  const ranked = [
+    cand({
+      id: "ma-other",
+      ruleId: "ma_cross",
+      params: { fast: 10, slow: 30 },
+      passed: true,
+      score: 0.9,
+    }),
+  ];
+  const sel = defaultCandidateSelection(ranked, stickyOnly);
+  assert(
+    [...sel].every((id) => id.startsWith("desk-live:")),
+    "sticky-only selection is desk-live, not unrelated top-5",
+  );
+  assert(!sel.has("ma-other"), "no top-5 fallback while stickies enabled");
+  const liveRow = cand({
+    id: "bounce-live",
+    ruleId: "ma_bounce",
+    params: bounce.params,
+    passed: true,
+    score: 0.2,
+  });
+  assert(
+    isCandidateChecked(liveRow, stickyOnly, new Set()),
+    "live row stays checked even with empty selected set",
+  );
+  assert(
+    !isCandidateChecked(ranked[0]!, stickyOnly, new Set()),
+    "non-live non-selected stays unchecked",
+  );
+}
+
+// 9) Reload: stickies missing from cached ranked still appear checked
+{
+  const sticky = structuredClone(base);
+  const bounce = sticky.rules.find((r) => r.id === "ma_bounce")!;
+  bounce.enabled = true;
+  const ranked = [
+    cand({
+      id: "ma-only",
+      ruleId: "ma_cross",
+      params: { fast: 10, slow: 30 },
+      passed: true,
+      score: 0.9,
+    }),
+  ];
+  const pool = augmentRankedWithDeskLive(ranked, sticky);
+  assert(
+    pool.some((r) => r.id.startsWith("desk-live:ma_bounce:")),
+    "desk-live placeholder injected for missing sticky",
+  );
+  const sel = defaultCandidateSelection(ranked, sticky);
+  assert(
+    [...sel].some((id) => id.startsWith("desk-live:ma_bounce:")),
+    "reload selection includes desk-live sticky id",
+  );
+  const shown = displayRankedCandidates(ranked, sticky, 5);
+  const bounceRow = shown.find((r) => r.ruleId === "ma_bounce");
+  assert(bounceRow != null, "bounce sticky visible after reload");
+  assert(
+    isCandidateChecked(bounceRow!, sticky, sel),
+    "bounce sticky checked after reload",
+  );
 }
 
 console.log("verify-merge-auto-promote: ok");
