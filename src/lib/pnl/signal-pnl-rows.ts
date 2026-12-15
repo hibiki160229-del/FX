@@ -18,7 +18,12 @@ export type SignalPnlLiveRow = {
 
 const LIVE_CAP = 12;
 
-function fromRemote(r: FloatingSignalRow): SignalPnlLiveRow {
+function fromRemote(
+  r: FloatingSignalRow,
+  pnl: number,
+  move: number,
+  valuedAt: number,
+): SignalPnlLiveRow {
   return {
     key: r.key,
     side: r.side,
@@ -28,19 +33,18 @@ function fromRemote(r: FloatingSignalRow): SignalPnlLiveRow {
     entryPrice: r.entryPrice,
     takeProfit: r.takeProfit,
     stopLoss: r.stopLoss,
-    pnl: r.pnl,
-    move: r.move,
-    valuedAt: r.valuedAt,
+    pnl: pnl === 0 ? 0 : pnl,
+    move,
+    valuedAt,
   };
 }
 
 /**
  * Build open (non-frozen) シグナル仮損益 rows.
  *
- * Prefer local notice + mark when any are still open. If every local notice is
- * frozen (or the feed is empty) but the always-on server snapshot still has
- * open MTM rows, show those — otherwise the desk stays empty while keepalive
- * reports floatingSignals > 0.
+ * Prefer local notice + mark for overlapping notice ids (live recompute).
+ * Union in still-open remote rows local does not have — a partial local open
+ * set used to hide a richer server book and make the panel "shrink".
  */
 export function selectSignalPnlLiveRows(opts: {
   markOk: boolean;
@@ -55,14 +59,19 @@ export function selectSignalPnlLiveRows(opts: {
       return { liveRows: [], frozenCount: 0, usedRemote: false };
     }
     return {
-      liveRows: remote.map(fromRemote),
+      liveRows: remote
+        .map((r) => fromRemote(r, r.pnl, r.move, r.valuedAt))
+        .sort((a, b) => b.when - a.when)
+        .slice(0, LIVE_CAP),
       frozenCount: 0,
       usedRemote: true,
     };
   }
 
   let frozenCount = 0;
-  const live: SignalPnlLiveRow[] = [];
+  /** noticeId → live row (local preferred). */
+  const byNoticeId = new Map<string, SignalPnlLiveRow>();
+
   // Scan the full feed first — capping before the freeze filter used to hide
   // open rows that sat behind older frozen notices.
   for (const n of opts.notices) {
@@ -78,7 +87,7 @@ export function selectSignalPnlLiveRows(opts: {
       frozenCount += 1;
       continue;
     }
-    live.push({
+    byNoticeId.set(n.id, {
       key: `${n.id}:${n.receivedAt}`,
       side: n.side,
       labelJa: n.labelJa,
@@ -93,20 +102,34 @@ export function selectSignalPnlLiveRows(opts: {
     });
   }
 
-  live.sort((a, b) => b.when - a.when);
-  const capped = live.slice(0, LIVE_CAP);
-  if (capped.length > 0) {
-    return { liveRows: capped, frozenCount, usedRemote: false };
+  const localOpenCount = byNoticeId.size;
+
+  for (const r of remote) {
+    if (byNoticeId.has(r.noticeId)) continue;
+    const z = zoneAwarePnl(
+      r.side,
+      r.entryPrice,
+      opts.mark,
+      1,
+      r.takeProfit,
+      r.stopLoss,
+    );
+    // Client adopt may still hold a row the server already froze — drop it.
+    if (z.frozen) continue;
+    byNoticeId.set(r.noticeId, fromRemote(r, z.pnl, z.move, z.valuedAt));
   }
 
-  // Local live empty (including "all frozen") — still show server open MTM.
-  if (remote.length > 0) {
-    return {
-      liveRows: remote.map(fromRemote),
-      frozenCount,
-      usedRemote: true,
-    };
+  const capped = [...byNoticeId.values()]
+    .sort((a, b) => b.when - a.when)
+    .slice(0, LIVE_CAP);
+
+  if (capped.length === 0) {
+    return { liveRows: [], frozenCount, usedRemote: false };
   }
 
-  return { liveRows: [], frozenCount, usedRemote: false };
+  return {
+    liveRows: capped,
+    frozenCount,
+    usedRemote: localOpenCount === 0,
+  };
 }

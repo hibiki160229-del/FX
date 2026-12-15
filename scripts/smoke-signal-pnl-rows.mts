@@ -82,7 +82,7 @@ const remote: FloatingSignalRow[] = [
   }
 }
 
-// Open local notice wins over remote.
+// Open local notice wins on overlap; remote-only rows still union in.
 {
   const open = notice({
     id: "open",
@@ -98,8 +98,19 @@ const remote: FloatingSignalRow[] = [
     notices: [open],
     remoteSignals: remote,
   });
-  if (r.usedRemote || r.liveRows[0]?.title !== "n-open") {
-    throw new Error(`open local should win, got ${JSON.stringify(r)}`);
+  if (r.usedRemote) {
+    throw new Error(`mixed local+remote should not be usedRemote-only`);
+  }
+  if (!r.liveRows.some((row) => row.title === "n-open")) {
+    throw new Error(`open local should remain, got ${JSON.stringify(r)}`);
+  }
+  if (!r.liveRows.some((row) => row.title === "server-open")) {
+    throw new Error(
+      `remote-only row must union in (anti-shrink), got ${JSON.stringify(r)}`,
+    );
+  }
+  if (r.liveRows.length !== 2) {
+    throw new Error(`expected 2 union rows, got ${r.liveRows.length}`);
   }
 }
 
