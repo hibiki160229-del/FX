@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 /**
- * Live (本口座) broker readiness — credentials + read-only probe.
+ * Broker readiness for active demo|live mode — credentials + read-only probe.
  * Never places orders. Auto-trade stays locked off.
  */
 export async function GET(request: Request) {
@@ -43,7 +43,7 @@ export async function GET(request: Request) {
 
   const status = probe
     ? await probeLiveBrokerStatus()
-    : liveBrokerStatusLocal();
+    : await liveBrokerStatusLocal();
 
   return NextResponse.json({
     ...status,
