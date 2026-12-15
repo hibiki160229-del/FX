@@ -6,17 +6,32 @@ export {
   LIVE_BROKER_LABEL_JA,
   LIVE_INSTRUMENT,
   LIVE_PAIR_LABEL,
+  OANDA_DEMO_API_HOST,
+  OANDA_DEMO_STREAM_HOST,
   OANDA_LIVE_API_HOST,
   OANDA_LIVE_STREAM_HOST,
   autoTradeBlockReasonJa,
+  getDemoOandaCredentials,
   getLiveOandaCredentials,
   isAutoTradeEnabled,
+  isDemoBrokerConfigured,
   isLiveBrokerConfigured,
   liveBudgetJpy,
   liveLotJpy,
   maskAccountId,
+  oandaBrokerAuthHeaders,
   oandaLiveAuthHeaders,
 } from "./config";
+export {
+  DEFAULT_BROKER_ACCOUNT_MODE,
+  brokerModeJa,
+  isBrokerAccountMode,
+  loadBrokerAccountMode,
+  resolveActiveBrokerEndpoint,
+  saveBrokerAccountMode,
+  type ActiveBrokerEndpoint,
+  type BrokerAccountMode,
+} from "./mode";
 export {
   canPlaceLiveOrders,
   placeLiveMarketOrder,
@@ -24,8 +39,10 @@ export {
   type LiveOrderRequest,
 } from "./orders";
 export {
+  credentialSlotsConfigured,
   liveBrokerStatusLocal,
   probeLiveBrokerStatus,
   type LiveBrokerConnection,
   type LiveBrokerStatus,
+  type ModeSlotStatus,
 } from "./status";

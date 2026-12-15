@@ -1,6 +1,7 @@
 /**
- * Live (本口座) OANDA fxTrade readiness — credentials + prefs only.
- * Automatic order placement stays hard-off until a later FX-3 change
+ * OANDA demo (Practice) + live (本口座) readiness — credentials + prefs.
+ * Account mode (demo|live) selects which set is active for status / future
+ * trading. Automatic order placement stays hard-off until a later change
  * deliberately removes the guard.
  *
  * @see https://developer.oanda.com/rest-live-v20/development-guide/
@@ -12,6 +13,12 @@ export const LIVE_BROKER_ID = "oanda" as const;
 export const LIVE_BROKER_LABEL_JA = "OANDA" as const;
 export const LIVE_PAIR_LABEL = "USD/JPY" as const;
 export const LIVE_INSTRUMENT = "USD_JPY" as const;
+
+/** fxTrade Practice (デモ口座) REST */
+export const OANDA_DEMO_API_HOST = "https://api-fxpractice.oanda.com";
+
+/** fxTrade Practice (デモ口座) streaming */
+export const OANDA_DEMO_STREAM_HOST = "https://stream-fxpractice.oanda.com";
 
 /** fxTrade live (本口座) REST */
 export const OANDA_LIVE_API_HOST = "https://api-fxtrade.oanda.com";
@@ -36,6 +43,25 @@ export const DEFAULT_LIVE_LOT_JPY = LOT_JPY_NOTIONAL;
  * order helpers refuse until this flag is flipped in a dedicated auto-trade PR.
  */
 export const AUTO_TRADE_HARD_OFF = true;
+
+/**
+ * Env secrets for デモ口座 / Practice (bind via Cursor App Secrets — never commit):
+ * - OANDA_API_TOKEN — Personal Access Token from OANDA fxTrade Practice
+ * - OANDA_ACCOUNT_ID — practice account id (e.g. 101-001-…)
+ */
+export function getDemoOandaCredentials(): {
+  token: string;
+  accountId: string;
+} | null {
+  const token = process.env.OANDA_API_TOKEN?.trim();
+  const accountId = process.env.OANDA_ACCOUNT_ID?.trim();
+  if (!token || !accountId) return null;
+  return { token, accountId };
+}
+
+export function isDemoBrokerConfigured(): boolean {
+  return getDemoOandaCredentials() != null;
+}
 
 /**
  * Env secrets for 本口座 (bind via Cursor App Secrets — never commit values):
@@ -88,10 +114,10 @@ export function isAutoTradeEnabled(): boolean {
 
 export function autoTradeBlockReasonJa(): string {
   if (AUTO_TRADE_HARD_OFF) {
-    return "自動売買は準備中です。本口座の接続設定のみ有効で、実注文はまだ出しません。";
+    return "自動売買は準備中です。口座モード切替のみ有効で、実注文はまだ出しません。";
   }
-  if (!isLiveBrokerConfigured()) {
-    return "本口座のシークレット（OANDA_LIVE_API_TOKEN / OANDA_LIVE_ACCOUNT_ID）が未設定です。";
+  if (!isDemoBrokerConfigured() && !isLiveBrokerConfigured()) {
+    return "デモ／本口座いずれのシークレットも未設定です。";
   }
   return "AUTO_TRADE_ENABLED がオフです。";
 }
@@ -103,6 +129,9 @@ export function oandaLiveAuthHeaders(token: string): HeadersInit {
     "Accept-Datetime-Format": "UNIX",
   };
 }
+
+/** Alias — same Bearer headers for demo or live. */
+export const oandaBrokerAuthHeaders = oandaLiveAuthHeaders;
 
 /** Mask account id for UI / status JSON (never echo full id publicly). */
 export function maskAccountId(accountId: string): string {

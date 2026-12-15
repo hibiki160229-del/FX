@@ -33,31 +33,18 @@ USD/JPY テクニカル分析＆シグナル仮損益の Web アプリ（v1）�
 
 Cursor の App Secrets に同名を bind してから republish。**チャットにキーを貼らないでください。**
 
-## OANDA デモ（任意・ソフト非推奨）
+## OANDA 口座モード（デモ ⇄ 本口座・自動発注オフ）
 
-日本向け OANDA 口座では REST に Pro + Gold + 残高条件が必要な場合があり、**必須ではありません。** トークンがある場合のみ任意の追加ソースとして残しています。
-
-| 名前 | 内容 |
-|------|------|
-| `OANDA_API_TOKEN` | Practice 用 Personal Access Token（任意） |
-| `OANDA_ACCOUNT_ID` | Practice 口座 ID（任意） |
-
-Cursor クライアントまたは [App Secrets](https://cursor.com/dashboard/apps/security/secrets) で追加可能。**チャットにトークンを貼らないでください。**
-
-未設定でも Yahoo ライブでそのまま動作します。
-
-## OANDA 本口座（接続準備・自動発注オフ）
-
-実資金の **本口座** 接続設定のみ。デスクの「本口座設定」で状態確認できます。**自動売買トグルはロックオフ**で、このパスでは注文 API を呼びません。
+デスクの「口座モード（デモ／本口座）」で **耐久な有効口座** を切替できます。既定は **デモ口座**（まず試す）。切替は接続先・将来の発注口座の選択のみで、**自動売買はハードオフ**のまま注文 API を呼びません。チャートの主配信は Yahoo のままです。
 
 | 名前 | 内容 |
 |------|------|
-| `OANDA_LIVE_API_TOKEN` | fxTrade **live** Personal Access Token |
-| `OANDA_LIVE_ACCOUNT_ID` | 本口座 ID |
+| `OANDA_API_TOKEN` / `OANDA_ACCOUNT_ID` | Practice（デモ） |
+| `OANDA_LIVE_API_TOKEN` / `OANDA_LIVE_ACCOUNT_ID` | fxTrade **live**（本口座） |
 | `LIVE_BUDGET_JPY` | 予算目安（任意・非シークレット、既定 `200000`） |
 | `LIVE_LOT_JPY` | 1ロット換算円（任意・非シークレット、既定 `30000`） |
 
-Practice 用の `OANDA_API_TOKEN` / `OANDA_ACCOUNT_ID` とは別です。App Secrets に bind 後、値が入れば接続プローブ（口座 summary の読み取り）が動きます。残高などの機微値は公開 JSON に出しません。
+両セットを [App Secrets](https://cursor.com/dashboard/apps/security/secrets) に登録可能。有効モード側の接続プローブ（口座 summary の読み取り）のみ実行。残高などの機微値は公開 JSON に出しません。モードは DB（`broker_account_mode`）に保存。
 
 ## データ鮮度
 
@@ -86,7 +73,8 @@ Practice 用の `OANDA_API_TOKEN` / `OANDA_ACCOUNT_ID` とは別です。App Sec
 | `GET /api/signals/recent` | サーバー監視のお知らせ + 固定/浮動仮損益 |
 | `POST /api/signals/tick` | シグナル監視 keepalive（`mtmOnly` で浮動/固定 PnL のみ） |
 | `GET`/`PUT /api/paper` | レガシー耐久ペーパー口座（UI 非表示・新規自動発注なし） |
-| `GET /api/broker/status` | 本口座接続準備（読み取りプローブ・`ordersEnabled: false`） |
+| `GET /api/broker/status` | 有効口座（demo\|live）接続準備（読み取りプローブ・`ordersEnabled: false`） |
+| `GET`/`PUT /api/broker/mode` | 耐久な口座モード切替（自動売買はオンにしない） |
 | `instrumentation.ts` → `startSignalWatcher()` | 約1分周期のシグナル監視＋お知らせ＋TP/SL 固定仮損益／約15秒周期のシグナル仮損益 MTM（稼働中） |
 
 ### Web Push（任意・推奨）

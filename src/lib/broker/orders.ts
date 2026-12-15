@@ -1,13 +1,16 @@
 /**
- * Live order placement — intentionally disabled.
- * Settings / credential path only; real auto-trading comes later (FX-3).
+ * Broker order placement — intentionally disabled.
+ * Settings / credential / mode path only; real auto-trading comes later (FX-3).
+ * Mode (demo|live) only selects which account would be used once enabled.
  */
 
 import {
   autoTradeBlockReasonJa,
   isAutoTradeEnabled,
+  isDemoBrokerConfigured,
   isLiveBrokerConfigured,
 } from "./config";
+import type { BrokerAccountMode } from "./mode";
 
 export type LiveOrderRequest = {
   instrument: string;
@@ -15,6 +18,8 @@ export type LiveOrderRequest = {
   side: "buy" | "sell";
   takeProfit?: number;
   stopLoss?: number;
+  /** Optional: which mode the caller intends; ignored while hard-off. */
+  mode?: BrokerAccountMode;
 };
 
 export type LiveOrderRefuse = {
@@ -23,23 +28,33 @@ export type LiveOrderRefuse = {
   code:
     | "auto_trade_hard_off"
     | "auto_trade_disabled"
-    | "missing_live_secrets";
+    | "missing_live_secrets"
+    | "missing_demo_secrets";
   messageJa: string;
 };
 
 /**
- * Refuse every live market order. No HTTP is sent to the broker.
+ * Refuse every market order. No HTTP is sent to the broker.
  * Call sites for future auto-trade must go through this gate.
  */
 export function placeLiveMarketOrder(
   req: LiveOrderRequest,
 ): LiveOrderRefuse {
+  const mode = req.mode ?? "demo";
   void req;
-  if (!isLiveBrokerConfigured()) {
+  if (mode === "live" && !isLiveBrokerConfigured()) {
     return {
       ok: false,
       refused: true,
       code: "missing_live_secrets",
+      messageJa: autoTradeBlockReasonJa(),
+    };
+  }
+  if (mode === "demo" && !isDemoBrokerConfigured()) {
+    return {
+      ok: false,
+      refused: true,
+      code: "missing_demo_secrets",
       messageJa: autoTradeBlockReasonJa(),
     };
   }
@@ -58,7 +73,7 @@ export function placeLiveMarketOrder(
     refused: true,
     code: "auto_trade_disabled",
     messageJa:
-      "自動発注クライアントは未実装です。本口座の接続準備のみ完了しています。",
+      "自動発注クライアントは未実装です。口座モード切替と接続準備のみ完了しています。",
   };
 }
 

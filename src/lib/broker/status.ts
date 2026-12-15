@@ -1,13 +1,13 @@
 /**
- * Read-only live broker status / connection probe.
+ * Read-only broker status / connection probe for active demo|live mode.
  * Never places orders.
  */
 
 import {
-  getLiveOandaCredentials,
-  isAutoTradeEnabled,
-  isLiveBrokerConfigured,
   autoTradeBlockReasonJa,
+  isAutoTradeEnabled,
+  isDemoBrokerConfigured,
+  isLiveBrokerConfigured,
   LIVE_BROKER_ID,
   LIVE_BROKER_LABEL_JA,
   LIVE_INSTRUMENT,
@@ -15,9 +15,14 @@ import {
   liveBudgetJpy,
   liveLotJpy,
   maskAccountId,
-  OANDA_LIVE_API_HOST,
-  oandaLiveAuthHeaders,
+  oandaBrokerAuthHeaders,
 } from "./config";
+import {
+  brokerModeJa,
+  loadBrokerAccountMode,
+  resolveActiveBrokerEndpoint,
+  type BrokerAccountMode,
+} from "./mode";
 
 export type LiveBrokerConnection =
   | "ok"
@@ -27,11 +32,21 @@ export type LiveBrokerConnection =
   | "error"
   | "unreachable";
 
+export type ModeSlotStatus = {
+  mode: BrokerAccountMode;
+  modeJa: "デモ口座" | "本口座";
+  credentialsConfigured: boolean;
+  accountIdMasked: string | null;
+  secretsEnvJa: string;
+};
+
 export type LiveBrokerStatus = {
   broker: typeof LIVE_BROKER_ID;
   brokerLabelJa: typeof LIVE_BROKER_LABEL_JA;
-  mode: "live";
-  modeJa: "本口座";
+  /** Active durable mode (demo preferred by default). */
+  mode: BrokerAccountMode;
+  modeJa: "デモ口座" | "本口座";
+  modeUpdatedAtMs: number | null;
   pair: typeof LIVE_PAIR_LABEL;
   instrument: typeof LIVE_INSTRUMENT;
   credentialsConfigured: boolean;
@@ -52,6 +67,11 @@ export type LiveBrokerStatus = {
     pair: typeof LIVE_PAIR_LABEL;
   };
   secretsHintJa: string;
+  /** Both credential slots (demo + live) for the UI switch. */
+  accounts: {
+    demo: ModeSlotStatus;
+    live: ModeSlotStatus;
+  };
 };
 
 type OandaAccountSummary = {
@@ -78,26 +98,45 @@ function connectionJa(c: LiveBrokerConnection): string {
   }
 }
 
+function slotStatus(mode: BrokerAccountMode): ModeSlotStatus {
+  const ep = resolveActiveBrokerEndpoint(mode);
+  return {
+    mode,
+    modeJa: brokerModeJa(mode),
+    credentialsConfigured: ep.credentialsConfigured,
+    accountIdMasked: ep.credentials
+      ? maskAccountId(ep.credentials.accountId)
+      : null,
+    secretsEnvJa:
+      mode === "live"
+        ? "OANDA_LIVE_API_TOKEN / OANDA_LIVE_ACCOUNT_ID"
+        : "OANDA_API_TOKEN / OANDA_ACCOUNT_ID",
+  };
+}
+
 /**
  * Build status without upstream call (secrets presence + prefs + auto-trade off).
  */
-export function liveBrokerStatusLocal(): LiveBrokerStatus {
-  const configured = isLiveBrokerConfigured();
-  const creds = getLiveOandaCredentials();
-  const connection: LiveBrokerConnection = configured
+export async function liveBrokerStatusLocal(): Promise<LiveBrokerStatus> {
+  const { mode, updatedAtMs } = await loadBrokerAccountMode();
+  const ep = resolveActiveBrokerEndpoint(mode);
+  const connection: LiveBrokerConnection = ep.credentialsConfigured
     ? "configured"
     : "missing_secrets";
   return {
     broker: LIVE_BROKER_ID,
     brokerLabelJa: LIVE_BROKER_LABEL_JA,
-    mode: "live",
-    modeJa: "本口座",
+    mode,
+    modeJa: ep.modeJa,
+    modeUpdatedAtMs: updatedAtMs,
     pair: LIVE_PAIR_LABEL,
     instrument: LIVE_INSTRUMENT,
-    credentialsConfigured: configured,
+    credentialsConfigured: ep.credentialsConfigured,
     connection,
     connectionJa: connectionJa(connection),
-    accountIdMasked: creds ? maskAccountId(creds.accountId) : null,
+    accountIdMasked: ep.credentials
+      ? maskAccountId(ep.credentials.accountId)
+      : null,
     currency: null,
     probedAt: null,
     autoTrade: {
@@ -110,20 +149,24 @@ export function liveBrokerStatusLocal(): LiveBrokerStatus {
       lotJpy: liveLotJpy(),
       pair: LIVE_PAIR_LABEL,
     },
-    secretsHintJa:
-      "Cursor の App Secrets に OANDA_LIVE_API_TOKEN と OANDA_LIVE_ACCOUNT_ID を追加してください。チャットに貼らないでください。",
+    secretsHintJa: ep.secretsHintJa,
+    accounts: {
+      demo: slotStatus("demo"),
+      live: slotStatus("live"),
+    },
   };
 }
 
 /**
- * Probe OANDA live account summary (GET) — read-only.
- * Does not return balances/NAV in the public status payload.
+ * Probe OANDA account summary (GET) for the active mode — read-only.
+ * Demo → fxpractice; live → fxtrade. Does not return balances/NAV.
  */
 export async function probeLiveBrokerStatus(opts?: {
   signal?: AbortSignal;
 }): Promise<LiveBrokerStatus> {
-  const base = liveBrokerStatusLocal();
-  const creds = getLiveOandaCredentials();
+  const base = await liveBrokerStatusLocal();
+  const ep = resolveActiveBrokerEndpoint(base.mode);
+  const creds = ep.credentials;
   if (!creds) {
     return {
       ...base,
@@ -133,12 +176,12 @@ export async function probeLiveBrokerStatus(opts?: {
     };
   }
 
-  const url = `${OANDA_LIVE_API_HOST}/v3/accounts/${encodeURIComponent(creds.accountId)}/summary`;
+  const url = `${ep.apiHost}/v3/accounts/${encodeURIComponent(creds.accountId)}/summary`;
 
   let res: Response;
   try {
     res = await fetch(url, {
-      headers: oandaLiveAuthHeaders(creds.token),
+      headers: oandaBrokerAuthHeaders(creds.token),
       cache: "no-store",
       signal: opts?.signal,
     });
@@ -184,5 +227,16 @@ export async function probeLiveBrokerStatus(opts?: {
     connectionJa: connectionJa("ok"),
     currency,
     probedAt: Date.now(),
+  };
+}
+
+/** Convenience for tests / diagnostics — both slots without durable load. */
+export function credentialSlotsConfigured(): {
+  demo: boolean;
+  live: boolean;
+} {
+  return {
+    demo: isDemoBrokerConfigured(),
+    live: isLiveBrokerConfigured(),
   };
 }

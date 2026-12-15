@@ -4,9 +4,19 @@ import { CollapsibleSection } from "@/components/CollapsibleSection";
 import { fetchApiJson } from "@/lib/client/api-json";
 import { useCallback, useEffect, useState } from "react";
 
+type ModeSlot = {
+  mode?: "demo" | "live";
+  modeJa?: string;
+  credentialsConfigured?: boolean;
+  accountIdMasked?: string | null;
+  secretsEnvJa?: string;
+};
+
 type BrokerStatusPayload = {
   brokerLabelJa?: string;
+  mode?: "demo" | "live";
   modeJa?: string;
+  modeUpdatedAtMs?: number | null;
   pair?: string;
   credentialsConfigured?: boolean;
   connection?: string;
@@ -25,8 +35,22 @@ type BrokerStatusPayload = {
     pair?: string;
   };
   secretsHintJa?: string;
+  accounts?: {
+    demo?: ModeSlot;
+    live?: ModeSlot;
+  };
   ordersEnabled?: boolean;
   error?: string;
+};
+
+type ModePutResponse = {
+  ok?: boolean;
+  mode?: "demo" | "live";
+  modeJa?: string;
+  noteJa?: string;
+  status?: BrokerStatusPayload;
+  error?: string;
+  messageJa?: string;
 };
 
 function formatYen(n: number) {
@@ -76,7 +100,9 @@ export function LiveBrokerSettings() {
   const [status, setStatus] = useState<BrokerStatusPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
 
   const load = useCallback(async (probe: boolean) => {
     if (probe) setBusy(true);
@@ -91,13 +117,13 @@ export function LiveBrokerSettings() {
         setError(
           result.reason === "auth_required"
             ? "サインインが必要です（プライベートアプリ）"
-            : "本口座の状態を取得できませんでした",
+            : "口座の状態を取得できませんでした",
         );
         return;
       }
       setStatus(result.data);
     } catch {
-      setError("本口座の状態を取得できませんでした");
+      setError("口座の状態を取得できませんでした");
     } finally {
       setLoading(false);
       setBusy(false);
@@ -108,21 +134,67 @@ export function LiveBrokerSettings() {
     void load(true);
   }, [load]);
 
+  const activeMode: "demo" | "live" = status?.mode === "live" ? "live" : "demo";
+
+  const switchMode = useCallback(
+    async (next: "demo" | "live") => {
+      if (next === activeMode || switching || loading) return;
+      setSwitching(true);
+      setError(null);
+      setNote(null);
+      try {
+        const result = await fetchApiJson<ModePutResponse>("/api/broker/mode", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: next, probe: true }),
+        });
+        if (!result.ok) {
+          setError(
+            result.reason === "auth_required"
+              ? "サインインが必要です（プライベートアプリ）"
+              : "口座モードを保存できませんでした",
+          );
+          return;
+        }
+        if (result.data.error) {
+          setError(result.data.messageJa ?? "口座モードが不正です");
+          return;
+        }
+        if (result.data.status) {
+          setStatus(result.data.status);
+        } else {
+          await load(true);
+        }
+        setNote(
+          result.data.noteJa ??
+            "口座モードを保存しました。自動売買はオフのままです。",
+        );
+      } catch {
+        setError("口座モードを保存できませんでした");
+      } finally {
+        setSwitching(false);
+      }
+    },
+    [activeMode, switching, loading, load],
+  );
+
   const configured = !!status?.credentialsConfigured;
   const tone = connectionTone(status?.connection, configured);
   const autoOff = status?.autoTrade?.enabled !== true;
   const budget = status?.prefs?.budgetJpy ?? 200_000;
   const lot = status?.prefs?.lotJpy ?? 30_000;
+  const demoSlot = status?.accounts?.demo;
+  const liveSlot = status?.accounts?.live;
   const summary = loading
     ? "読み込み中…"
     : error
       ? "状態取得エラー"
-      : `${status?.brokerLabelJa ?? "OANDA"} · ${status?.modeJa ?? "本口座"} · 自動売買オフ`;
+      : `${status?.brokerLabelJa ?? "OANDA"} · ${status?.modeJa ?? "デモ口座"} · 自動売買オフ`;
 
   return (
     <CollapsibleSection
       id="live-broker"
-      title="本口座設定"
+      title="口座モード（デモ／本口座）"
       summary={summary}
       defaultOpen={false}
       className="desk__fold"
@@ -135,14 +207,58 @@ export function LiveBrokerSettings() {
       }
     >
       <p className="desk__panel-lead">
-        OANDA fxTrade
-        本口座の接続準備です。シークレットは App Secrets
-        経由のみ。自動発注はロックされたままです。
+        まずデモ口座で試し、準備ができたら本口座へ切替できます。切替は接続先の選択のみで、自動発注はロックされたままです。
       </p>
+
+      <div className="broker-settings__mode" role="group" aria-label="口座モード">
+        <p className="broker-settings__mode-label">有効な口座</p>
+        <div className="broker-settings__mode-toggle">
+          <button
+            type="button"
+            className={`broker-settings__mode-btn${activeMode === "demo" ? " is-active" : ""}`}
+            aria-pressed={activeMode === "demo"}
+            disabled={switching || loading}
+            onClick={() => void switchMode("demo")}
+          >
+            <span className="broker-settings__mode-title">デモ口座</span>
+            <span className="broker-settings__mode-sub">
+              {demoSlot?.credentialsConfigured
+                ? `設定済 · ${demoSlot.accountIdMasked ?? "****"}`
+                : "シークレット未設定"}
+            </span>
+          </button>
+          <button
+            type="button"
+            className={`broker-settings__mode-btn${activeMode === "live" ? " is-active is-live" : ""}`}
+            aria-pressed={activeMode === "live"}
+            disabled={switching || loading}
+            onClick={() => void switchMode("live")}
+          >
+            <span className="broker-settings__mode-title">本口座</span>
+            <span className="broker-settings__mode-sub">
+              {liveSlot?.credentialsConfigured
+                ? `設定済 · ${liveSlot.accountIdMasked ?? "****"}`
+                : "シークレット未設定"}
+            </span>
+          </button>
+        </div>
+        <p className="broker-settings__mode-note">
+          {switching
+            ? "保存中…"
+            : activeMode === "live"
+              ? "現在は本口座モードです。実注文はまだ出しません（自動売買オフ）。"
+              : "現在はデモ口座モードです（推奨の開始位置）。"}
+        </p>
+      </div>
 
       {error ? (
         <p className="broker-settings__error" role="status">
           {error}
+        </p>
+      ) : null}
+      {note ? (
+        <p className="broker-settings__ok" role="status">
+          {note}
         </p>
       ) : null}
 
@@ -152,8 +268,8 @@ export function LiveBrokerSettings() {
           <dd>{status?.brokerLabelJa ?? "OANDA"}</dd>
         </div>
         <div>
-          <dt>口座区分</dt>
-          <dd>{status?.modeJa ?? "本口座"}</dd>
+          <dt>有効モード</dt>
+          <dd>{status?.modeJa ?? "デモ口座"}</dd>
         </div>
         <div>
           <dt>ペア</dt>
@@ -168,10 +284,10 @@ export function LiveBrokerSettings() {
           <dd>{formatYen(lot)}</dd>
         </div>
         <div>
-          <dt>接続</dt>
+          <dt>接続（有効口座）</dt>
           <dd>
             <span className={`broker-settings__tone broker-settings__tone--${tone}`}>
-              {loading
+              {loading || switching
                 ? "確認中…"
                 : (status?.connectionJa ?? "—")}
             </span>
@@ -197,6 +313,24 @@ export function LiveBrokerSettings() {
         ) : null}
       </dl>
 
+      <div className="broker-settings__slots">
+        <div className="broker-settings__slot">
+          <h4>デモ口座シークレット</h4>
+          <p>
+            <code>OANDA_API_TOKEN</code> / <code>OANDA_ACCOUNT_ID</code>
+            {demoSlot?.credentialsConfigured ? " · 登録済" : " · 未設定"}
+          </p>
+        </div>
+        <div className="broker-settings__slot">
+          <h4>本口座シークレット</h4>
+          <p>
+            <code>OANDA_LIVE_API_TOKEN</code> /{" "}
+            <code>OANDA_LIVE_ACCOUNT_ID</code>
+            {liveSlot?.credentialsConfigured ? " · 登録済" : " · 未設定"}
+          </p>
+        </div>
+      </div>
+
       <div className="broker-settings__auto">
         <label className="broker-settings__switch">
           <input
@@ -211,7 +345,7 @@ export function LiveBrokerSettings() {
         </label>
         <p className="broker-settings__auto-note">
           {status?.autoTrade?.reasonJa ??
-            "自動売買は準備中です。本口座の接続設定のみ有効で、実注文はまだ出しません。"}
+            "自動売買は準備中です。口座モード切替のみ有効で、実注文はまだ出しません。"}
         </p>
       </div>
 
@@ -219,10 +353,18 @@ export function LiveBrokerSettings() {
         <div className="broker-settings__howto">
           <p>
             {status?.secretsHintJa ??
-              "Cursor の App Secrets に OANDA_LIVE_API_TOKEN と OANDA_LIVE_ACCOUNT_ID を追加してください。チャットに貼らないでください。"}
+              (activeMode === "live"
+                ? "Cursor の App Secrets に OANDA_LIVE_API_TOKEN と OANDA_LIVE_ACCOUNT_ID を追加してください。チャットに貼らないでください。"
+                : "Cursor の App Secrets に OANDA_API_TOKEN と OANDA_ACCOUNT_ID を追加してください。チャットに貼らないでください。")}
           </p>
           <ol>
-            <li>OANDA fxTrade（本口座）→ Manage API Access でトークン発行</li>
+            <li>
+              OANDA{" "}
+              {activeMode === "live"
+                ? "fxTrade（本口座）"
+                : "fxTrade Practice（デモ）"}{" "}
+              → Manage API Access でトークン発行
+            </li>
             <li>口座 ID を控える</li>
             <li>
               <a
@@ -233,15 +375,24 @@ export function LiveBrokerSettings() {
                 Apps → App Secrets
               </a>
               で{" "}
-              <code>OANDA_LIVE_API_TOKEN</code> と{" "}
-              <code>OANDA_LIVE_ACCOUNT_ID</code> を設定
+              {activeMode === "live" ? (
+                <>
+                  <code>OANDA_LIVE_API_TOKEN</code> と{" "}
+                  <code>OANDA_LIVE_ACCOUNT_ID</code>
+                </>
+              ) : (
+                <>
+                  <code>OANDA_API_TOKEN</code> と <code>OANDA_ACCOUNT_ID</code>
+                </>
+              )}{" "}
+              を設定
             </li>
             <li>値が反映されたら下の「接続を再確認」を押す</li>
           </ol>
         </div>
       ) : (
         <p className="broker-settings__ready">
-          シークレットは設定済みです。お知らせ側の固定仮損益を先に見守り、実自動売買は別途オンにします。
+          有効口座のシークレットは設定済みです。お知らせ側の固定仮損益を先に見守り、実自動売買は別途オンにします。
         </p>
       )}
 
@@ -250,7 +401,7 @@ export function LiveBrokerSettings() {
           type="button"
           className="btn btn--ghost btn--sm"
           onClick={() => void load(true)}
-          disabled={busy || loading}
+          disabled={busy || loading || switching}
         >
           {busy ? "確認中…" : "接続を再確認"}
         </button>
