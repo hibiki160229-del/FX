@@ -9,6 +9,7 @@ import {
   matchingLiveCandidateIds,
   mergeAutoPromote,
 } from "../src/lib/analysis/promote";
+import { promoteCandidates } from "../src/lib/analysis/storage";
 import type { RankedCandidate } from "../src/lib/analysis/types";
 
 function cand(
@@ -158,6 +159,37 @@ ma.enabled = false;
   const sel = defaultCandidateSelection(ranked, base);
   assert(sel.has("bb-live"), "default selection keeps sticky live");
   assert(!sel.has("ma-pass"), "does not fall back to top passers when live hits exist");
+}
+
+// 6) 「選択した候補を採用」enables checked winners; leaves other stickies
+{
+  const ranked = [
+    cand({
+      id: "ma-pass",
+      ruleId: "ma_cross",
+      params: { fast: 10, slow: 30 },
+      passed: true,
+      score: 0.8,
+    }),
+  ];
+  const next = promoteCandidates(base, ranked, ranked);
+  assert(
+    next.rules.find((r) => r.id === "ma_cross")!.enabled,
+    "checked ma adopted",
+  );
+  assert(
+    (next.rules.find((r) => r.id === "ma_cross")!.params as { fast: number })
+      .fast === 10,
+    "ma params from selected candidate",
+  );
+  assert(
+    next.rules.find((r) => r.id === "bb_touch")!.enabled,
+    "existing bb sticky kept when adopting ma",
+  );
+  assert(
+    next.rules.find((r) => r.id === "rsi_reversal")!.enabled,
+    "existing rsi sticky kept when adopting ma",
+  );
 }
 
 console.log("verify-merge-auto-promote: ok");

@@ -4,6 +4,7 @@ import {
   startAnalysisScheduler,
 } from "@/lib/analysis/scheduler";
 import {
+  ensureAnalysisStoreHydrated,
   getLastAnalysisResult,
   getLoopSnapshot,
 } from "@/lib/analysis/server-store";
@@ -17,6 +18,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   // Ensure the loop is armed even if instrumentation was skipped (some hosts).
   startAnalysisScheduler();
+  await ensureAnalysisStoreHydrated();
   const snapshot = getLoopSnapshot();
   const last = getLastAnalysisResult();
   return NextResponse.json({

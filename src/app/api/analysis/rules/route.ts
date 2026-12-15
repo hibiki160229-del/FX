@@ -3,6 +3,7 @@ import {
   takeRateLimit,
 } from "@/lib/analysis/rate-limit";
 import {
+  ensureAnalysisStoreHydrated,
   getLoopSnapshot,
   setActiveRuleSet,
 } from "@/lib/analysis/server-store";
@@ -16,9 +17,9 @@ const WINDOW_MS = 60_000;
 
 /**
  * PUT /api/analysis/rules — sync desk rule set (user adopt / pack apply).
- * Rate-limited like paper PUT; keeps server activeRuleSet aligned with the
- * open desk so always-on merge does not drop stickies that only lived in
- * localStorage.
+ * Rate-limited like paper PUT; persists to durable storage so always-on
+ * merge and closed-app fire keep stickies across restarts — not only
+ * localStorage on the open desk.
  */
 export async function PUT(req: Request) {
   try {
@@ -44,7 +45,7 @@ export async function PUT(req: Request) {
       return NextResponse.json({ error: "invalid_rule_set" }, { status: 400 });
     }
 
-    setActiveRuleSet(body.ruleSet);
+    await setActiveRuleSet(body.ruleSet);
     const snapshot = getLoopSnapshot();
     return NextResponse.json({
       ok: true,
@@ -60,6 +61,7 @@ export async function PUT(req: Request) {
 }
 
 export async function GET() {
+  await ensureAnalysisStoreHydrated();
   const snapshot = getLoopSnapshot();
   return NextResponse.json({
     ok: true,

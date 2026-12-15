@@ -22,6 +22,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 type Props = {
   ruleSet: SignalRuleSet;
   onRuleSetChange: (next: SignalRuleSet) => void;
+  /** Parent finished loading localStorage stickies (avoid DEFAULT PUT wipe). */
+  rulesReady?: boolean;
 };
 
 type StatusPayload = {
@@ -82,7 +84,11 @@ function ruleSetsEqual(a: SignalRuleSet, b: SignalRuleSet) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
+export function AutoAnalysis({
+  ruleSet,
+  onRuleSetChange,
+  rulesReady = true,
+}: Props) {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<AnalysisRunResult | null>(null);
@@ -95,6 +101,8 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
   const selectedAsOf = useRef<number | null>(null);
   const ruleSetRef = useRef(ruleSet);
   const onRuleSetChangeRef = useRef(onRuleSetChange);
+  /** Skip status auto-apply until desk stickies have been PUT once. */
+  const deskSyncedRef = useRef(false);
 
   useEffect(() => {
     ruleSetRef.current = ruleSet;
@@ -111,13 +119,17 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
 
   const syncRulesToServer = useCallback(async (next: SignalRuleSet) => {
     try {
-      await fetch("/api/analysis/rules", {
+      const res = await fetch("/api/analysis/rules", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ruleSet: next }),
       });
+      if (!res.ok) return false;
+      deskSyncedRef.current = true;
+      return true;
     } catch {
       // local stickies still apply on this device; server catch-up next poll
+      return false;
     }
   }, []);
 
@@ -129,7 +141,10 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
       }
 
       let liveRules = ruleSetRef.current;
+      // Do not apply server pack until this desk has PUTed stickies once —
+      // otherwise a cold DEFAULT in-memory store can wipe local adopt.
       if (
+        deskSyncedRef.current &&
         snapshot.autoPromoted &&
         snapshot.asOf != null &&
         snapshot.asOf !== appliedAsOf.current
@@ -204,6 +219,8 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
   }, [refreshStatus]);
 
   useEffect(() => {
+    if (!rulesReady) return;
+
     const last = loadLastAnalysis();
     if (last) {
       setResult(last);
@@ -211,7 +228,8 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
       setSelected(defaultCandidateSelection(last.ranked, ruleSetRef.current));
     }
     // Push local stickies first so status/auto-promote cannot clobber them
-    // with a stale server pack from before this session.
+    // with a stale server pack from before this session. Wait until
+    // rulesReady so we never PUT DEFAULT_RULE_SET before localStorage loads.
     void syncRulesToServer(ruleSetRef.current)
       .then(() => refreshStatus())
       .then(() => keepaliveTick());
@@ -228,9 +246,9 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
       window.clearInterval(tickId);
       window.clearInterval(clockId);
     };
-    // Mount-once loop; callbacks stay stable via refs above.
+    // Arm once after localStorage hydrate; callbacks stay stable via refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [rulesReady]);
 
   const runManual = async () => {
     setRunning(true);
@@ -321,21 +339,34 @@ export function AutoAnalysis({ ruleSet, onRuleSetChange }: Props) {
       showFlash("採用する候補を選んでください");
       return;
     }
-    const next = promoteCandidates(ruleSet, winners);
+    // Scope = full ranked list so unchecked rule ids in the list are dropped.
+    const next = promoteCandidates(ruleSetRef.current, winners, result.ranked);
     saveSignalRuleSet(next);
     onRuleSetChange(next);
-    void syncRulesToServer(next);
     setSelected(matchingLiveCandidateIds(result.ranked, next));
-    showFlash(`${winners.length} 件のルールをシグナルに反映しました`);
+    void syncRulesToServer(next).then((ok) => {
+      if (ok) {
+        showFlash(`${winners.length} 件のルールをシグナルに反映しました`);
+      } else {
+        showFlash(
+          `${winners.length} 件を端末に反映（サーバー保存に失敗 — 再試行されます）`,
+        );
+      }
+    });
   };
 
   const promotePack = () => {
     if (!result) return;
     const next = promoteSuggested(result.suggestedRuleSet);
     onRuleSetChange(next);
-    void syncRulesToServer(next);
     setSelected(matchingLiveCandidateIds(result.ranked, next));
-    showFlash("各ルール最良パラメータを一括採用しました");
+    void syncRulesToServer(next).then((ok) => {
+      showFlash(
+        ok
+          ? "各ルール最良パラメータを一括採用しました"
+          : "一括採用を端末に反映（サーバー保存に失敗 — 再試行されます）",
+      );
+    });
   };
 
   const top = result?.ranked.slice(0, 12) ?? [];

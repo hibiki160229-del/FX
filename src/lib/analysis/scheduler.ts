@@ -9,6 +9,7 @@ import {
 import { runAutoAnalysis } from "./pipeline";
 import {
   beginRun,
+  ensureAnalysisStoreHydrated,
   finishRunError,
   finishRunOk,
   getAnalysisStore,
@@ -62,7 +63,7 @@ function due(
 export async function tickAnalysis(
   opts: TickOptions = {},
 ): Promise<TickResult> {
-  const store = getAnalysisStore();
+  const store = await ensureAnalysisStoreHydrated();
   const force = opts.force === true;
   const forceHard = opts.forceHard === true;
   const autoPromote = opts.autoPromote !== false;
@@ -105,7 +106,7 @@ export async function tickAnalysis(
       activeRuleSet: store.activeRuleSet,
     });
     const nextRunAt = Date.now() + ANALYSIS_INTERVAL_MS;
-    finishRunOk(result, { autoPromote, nextRunAt }, store);
+    await finishRunOk(result, { autoPromote, nextRunAt }, store);
     return { ran: true, snapshot: getLoopSnapshot() };
   } catch (err) {
     const message = err instanceof Error ? err.message : "analysis failed";

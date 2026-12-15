@@ -8,7 +8,7 @@ import {
   resolveOppositeEntryAlerts,
   type EntryAlert,
 } from "@/lib/alerts";
-import { getAnalysisStore } from "@/lib/analysis/server-store";
+import { ensureAnalysisStoreHydrated } from "@/lib/analysis/server-store";
 import { resolveLiveQuote } from "@/lib/providers";
 import {
   barsForLiveEval,
@@ -46,7 +46,7 @@ export async function GET(req: Request) {
       list.push(h);
       byInterval.set(k, list);
     }
-    const store = getAnalysisStore();
+    const store = await ensureAnalysisStoreHydrated();
     const ruleBtLookup =
       store.lastResult?.ranked && store.lastResult.ranked.length > 0
         ? buildRuleBtLookup(store.lastResult.ranked, store.activeRuleSet)
