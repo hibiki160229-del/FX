@@ -1,6 +1,6 @@
 /**
  * Pass70: swing_break grid + ma_cross + Pass69 near-miss leftovers.
- * Floors: trades≥4, MDD≤25%, WR≥50%, totalReturn>0 (prefer n≥20). Yahoo USD/JPY.
+ * Floors: trades≥50, MDD≤25%, WR≥55%, totalReturn>0. Yahoo USD/JPY.
  */
 import { mkdirSync, writeFileSync } from "fs";
 import { fetchUsdJpyOhlcv } from "../src/lib/data/fetch-ohlcv";

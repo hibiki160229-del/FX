@@ -1,6 +1,6 @@
 /**
  * Re-backtest desk core + HOLD extras on 5m/15m/30m (+ H1 control).
- * Floors unchanged: WR≥50%, ret>0, n≥4, MDD≤25% (prefer n≥20). Yahoo USD/JPY.
+ * Floors unchanged: WR≥55%, ret>0, n≥50, MDD≤25%. Yahoo USD/JPY.
  */
 import { mkdirSync, writeFileSync } from "fs";
 import { fetchUsdJpyOhlcv } from "../src/lib/data/fetch-ohlcv";

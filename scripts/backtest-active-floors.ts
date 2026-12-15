@@ -1,6 +1,6 @@
 /**
  * Fast floors check for enabled pack rules only (Yahoo or Twelve Data via fetchUsdJpyOhlcv).
- * Floors: trades≥4, MDD≤25%, WR≥50%, totalReturn>0 (prefer n≥20).
+ * Floors: trades≥50, MDD≤25%, WR≥55%, totalReturn>0.
  */
 import { mkdirSync, writeFileSync } from "fs";
 import { fetchUsdJpyOhlcv } from "../src/lib/data/fetch-ohlcv";

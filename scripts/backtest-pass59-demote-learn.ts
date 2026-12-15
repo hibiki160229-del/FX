@@ -1,7 +1,7 @@
 /**
  * Pass59: re-BT all live actives (incl 4h/1d) → demote floor fails;
  * then short-TF learning sweep for next keepers.
- * Floors: trades≥4, MDD≤25%, WR≥50%, totalReturn>0 (prefer n≥20).
+ * Floors: trades≥50, MDD≤25%, WR≥55%, totalReturn>0.
  */
 import { mkdirSync, writeFileSync } from "fs";
 import { fetchUsdJpyOhlcv } from "../src/lib/data/fetch-ohlcv";

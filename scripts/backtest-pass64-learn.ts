@@ -1,6 +1,6 @@
 /**
  * Pass64: Formiq USD/JPY MACD + Bollinger + EMA scalping extracts.
- * Floors: trades≥4, MDD≤25%, WR≥50%, totalReturn>0 (prefer n≥20). Yahoo USD/JPY.
+ * Floors: trades≥50, MDD≤25%, WR≥55%, totalReturn>0. Yahoo USD/JPY.
  */
 import { mkdirSync, writeFileSync } from "fs";
 import { fetchUsdJpyOhlcv } from "../src/lib/data/fetch-ohlcv";

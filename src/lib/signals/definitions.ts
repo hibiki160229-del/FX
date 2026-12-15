@@ -126,7 +126,7 @@ export type SignalRuleSet = {
 
 /**
  * Live H1 desk defaults after high-WR + positive-return prune (pass13/58).
- * Keep only: WR≥50% AND totalReturn>0 (trades≥4, MDD≤25%). Prefer n≥20.
+ * Keep only: WR≥55% AND totalReturn>0 (trades≥50, MDD≤25%).
  * BT window H1=1y (Twelve Data or Yahoo). Desk keeps: BB×2.5, FB12, RSI14 30/70 (web/IG).
  * DROPPED: RSI2, swing100, consol8, ma_cross/inside/squeeze, double_bottom/top (Pass58 n<4).
  */
@@ -257,7 +257,7 @@ function overlayRuleSet(
 }
 
 /**
- * Per-interval packs — floors unchanged (WR≥50%, ret>0, n≥4, MDD≤25%; prefer n≥20).
+ * Per-interval packs — floors unchanged (WR≥55%, ret>0, n≥50, MDD≤25%).
  * H1 desk stays DEFAULT_RULE_SET. Short TFs run desk core where floors pass,
  * plus TF-scoped HOLD extras (consol / alt FB / squeeze) — not H1 desk replace.
  * BT: Yahoo Pass77 2026-12-06 (RSI9 fine + squeeze/swing hunt + FB near + P76 leftovers).
