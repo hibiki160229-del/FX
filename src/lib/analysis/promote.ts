@@ -115,6 +115,30 @@ export function selectAllAdopted(
 }
 
 /**
+ * Mount / new-asOf selection: keep persisted checks still in the pool, union
+ * every adopted sticky, and check every visible 通過 row. Stickies-only replace
+ * left seed/explore passers「ずっとはずれてる」(FX-135 / #100).
+ * Same-asOf polls should only `unionSelectionWithAdopted` so user unchecks stick.
+ */
+export function hydrateCandidateSelection(
+  ranked: RankedCandidate[],
+  ruleSet: SignalRuleSet,
+  persisted: Set<string>,
+): Set<string> {
+  const pool = augmentRankedWithDeskLive(ranked, ruleSet);
+  const poolIds = new Set(pool.map((r) => r.id));
+  const next = new Set<string>();
+  for (const id of persisted) {
+    if (poolIds.has(id)) next.add(id);
+  }
+  for (const id of selectAllAdopted(ranked, ruleSet)) next.add(id);
+  for (const r of displayRankedCandidates(ranked, ruleSet, 12)) {
+    if (r.passed) next.add(r.id);
+  }
+  return next;
+}
+
+/**
  * Status packs must not wipe desk stickies the browser still holds (common
  * after hard reload when PUT and status race, or durable hydrate lags).
  * Re-apply any locally enabled rule the server disabled or param-mismatched.

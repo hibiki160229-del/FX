@@ -7,15 +7,19 @@ import {
   augmentRankedWithDeskLive,
   defaultCandidateSelection,
   displayRankedCandidates,
+  hydrateCandidateSelection,
   isCandidateChecked,
   isLiveCandidate,
   loadLastAnalysis,
+  loadSelectedCandidateIds,
   mergePreferLocalStickies,
   promoteCandidates,
   promoteSuggested,
   saveLastAnalysis,
+  saveSelectedCandidateIds,
   saveSignalRuleSet,
   selectAllAdopted,
+  unionSelectionWithAdopted,
   type AnalysisLoopSnapshot,
   type AnalysisRunResult,
   type RankedCandidate,
@@ -38,6 +42,14 @@ type StatusPayload = {
   };
   result: AnalysisRunResult | null;
 };
+
+function setsEqual(a: Set<string>, b: Set<string>) {
+  if (a.size !== b.size) return false;
+  for (const id of a) {
+    if (!b.has(id)) return false;
+  }
+  return true;
+}
 
 function pct(n: number) {
   return `${(n * 100).toFixed(1)}%`;
@@ -181,18 +193,24 @@ export function AutoAnalysis({
         }
       }
 
-      // Always check every adopted rule (reload + asOf). User:「全部チェック入れて」.
+      // New asOf → full hydrate (stickies + visible 通過 + persisted).
+      // Same asOf → only union stickies so user unchecks are not re-added.
       const ranked = analysis?.ranked ?? null;
       if (ranked) {
-        if (analysis && analysis.asOf !== selectedAsOf.current) {
-          selectedAsOf.current = analysis.asOf;
-        }
-        const adopted = selectAllAdopted(ranked, liveRules);
-        if (adopted.size > 0) {
-          setSelected(adopted);
-        } else if (!liveRules.rules.some((r) => r.enabled)) {
-          setSelected(defaultCandidateSelection(ranked, liveRules));
-        }
+        const asOfChanged =
+          analysis != null && analysis.asOf !== selectedAsOf.current;
+        if (asOfChanged) selectedAsOf.current = analysis!.asOf;
+        setSelected((prev) => {
+          const next = asOfChanged
+            ? hydrateCandidateSelection(ranked, liveRules, prev)
+            : unionSelectionWithAdopted(
+                prev,
+                selectAllAdopted(ranked, liveRules),
+              );
+          if (next === prev || setsEqual(next, prev)) return prev;
+          saveSelectedCandidateIds(next);
+          return next;
+        });
       }
     },
     [showFlash],
@@ -250,11 +268,20 @@ export function AutoAnalysis({
     if (!rulesReady) return;
 
     const last = loadLastAnalysis();
+    const persisted = loadSelectedCandidateIds();
     if (last) {
       setResult(last);
       selectedAsOf.current = last.asOf;
-      // Hard reload: check every sticky immediately (desk-live if needed).
-      setSelected(selectAllAdopted(last.ranked, ruleSetRef.current));
+      // Hard reload: restore checked ids, then union every sticky.
+      const next = hydrateCandidateSelection(
+        last.ranked,
+        ruleSetRef.current,
+        persisted,
+      );
+      setSelected(next);
+      saveSelectedCandidateIds(next);
+    } else if (persisted.size > 0) {
+      setSelected(persisted);
     }
     // Push local stickies first so status/auto-promote cannot clobber them
     // with a stale server pack from before this session. Wait until
@@ -279,22 +306,16 @@ export function AutoAnalysis({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rulesReady]);
 
-  // Whenever desk stickies change (hydrate / adopt), re-check all adopted.
+  // Desk stickies change (hydrate / adopt): union into selection, never wipe.
   useEffect(() => {
     if (!rulesReady || !result) return;
     const adopted = selectAllAdopted(result.ranked, ruleSet);
     if (adopted.size === 0) return;
     setSelected((prev) => {
-      let changed = adopted.size !== prev.size;
-      if (!changed) {
-        for (const id of adopted) {
-          if (!prev.has(id)) {
-            changed = true;
-            break;
-          }
-        }
-      }
-      return changed ? adopted : prev;
+      const next = unionSelectionWithAdopted(prev, adopted);
+      if (next === prev) return prev;
+      saveSelectedCandidateIds(next);
+      return next;
     });
   }, [rulesReady, ruleSet, result]);
 
@@ -356,7 +377,13 @@ export function AutoAnalysis({
         const next = promoteSuggested(json.suggestedRuleSet);
         onRuleSetChange(next);
         selectedAsOf.current = json.asOf;
-        setSelected(defaultCandidateSelection(json.ranked, next));
+        setSelected((prev) => {
+          const seeded = defaultCandidateSelection(json.ranked, next);
+          const merged = hydrateCandidateSelection(json.ranked, next, prev);
+          for (const id of seeded) merged.add(id);
+          saveSelectedCandidateIds(merged);
+          return merged;
+        });
       }
       showFlash(
         json.throttled
@@ -376,6 +403,7 @@ export function AutoAnalysis({
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
+      saveSelectedCandidateIds(next);
       return next;
     });
   };
@@ -395,8 +423,10 @@ export function AutoAnalysis({
     saveSignalRuleSet(next);
     onRuleSetChange(next);
     holdServerRulesAsOf.current = result.asOf;
-    const live = selectAllAdopted(result.ranked, next);
+    // Keep every previously checked id + winners + new stickies (no wipe).
+    const live = hydrateCandidateSelection(result.ranked, next, selected);
     for (const w of winners) live.add(w.id);
+    saveSelectedCandidateIds(live);
     setSelected(live);
     void syncRulesToServer(next).then((ok) => {
       if (ok) {
@@ -414,7 +444,9 @@ export function AutoAnalysis({
     const next = promoteSuggested(result.suggestedRuleSet);
     onRuleSetChange(next);
     holdServerRulesAsOf.current = result.asOf;
-    setSelected(selectAllAdopted(result.ranked, next));
+    const live = hydrateCandidateSelection(result.ranked, next, selected);
+    saveSelectedCandidateIds(live);
+    setSelected(live);
     void syncRulesToServer(next).then((ok) => {
       showFlash(
         ok

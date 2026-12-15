@@ -23,6 +23,7 @@ export {
   isLiveCandidate,
   matchingLiveCandidateIds,
   mergeAutoPromote,
+  hydrateCandidateSelection,
   mergePreferLocalStickies,
   selectAllAdopted,
 } from "./promote";
@@ -30,12 +31,15 @@ export type { AnalysisLoopSnapshot, LoopRunState } from "./server-store";
 export {
   isRuleSet,
   loadLastAnalysis,
+  loadSelectedCandidateIds,
   loadSignalRuleSet,
   promoteCandidates,
   promoteSuggested,
   resetSignalRuleSet,
   saveLastAnalysis,
+  saveSelectedCandidateIds,
   saveSignalRuleSet,
+  unionSelectionWithAdopted,
 } from "./storage";
 export type {
   AnalysisRunResult,
