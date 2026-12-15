@@ -33,14 +33,27 @@ USD/JPY テクニカル分析＆シグナル仮損益の Web アプリ（v1）�
 
 Cursor の App Secrets に同名を bind してから republish。**チャットにキーを貼らないでください。**
 
-## OANDA 口座モード（デモ ⇄ 本口座・自動発注オフ）
+## 自動売買経路（MT5 ブリッジ推奨・自動発注オフ）
 
-デスクの「口座モード（デモ／本口座）」で **耐久な有効口座** を切替できます。既定は **デモ口座**（まず試す）。切替は接続先・将来の発注口座の選択のみで、**自動売買はハードオフ**のまま注文 API を呼びません。チャートの主配信は Yahoo のままです。
+OANDA JP の **REST** は Gold＋プロ＋NY残高¥25万が必要です。Gold を維持できない場合は **MT5標準API**（口座開設のみ・東京 TY3 スタンダード）を使います。クラウドアプリは Windows/VPS 上の Python ブリッジ（`bridge/mt5`）へインテントを渡し、MT5 が発注します。
+
+| 名前 | 内容 |
+|------|------|
+| `MT5_BRIDGE_TOKEN` | ブリッジ認証（App Secrets と `bridge/mt5/config.env` で同一） |
+| `MT5_SERVER_LABEL` | 表示用サーバー名（任意・既定 `OANDA-Japan-TY3`） |
+| `MT5_DEFAULT_VOLUME` | 既定ロット（任意・既定 `0.01`） |
+| `EXECUTION_BACKEND` | `mt5_bridge`（既定）または将来の `oanda_rest` |
+
+**`AUTO_TRADE_HARD_OFF` はコード上 true** — 心拍・接続 UI のみ有効。実注文キューはハードオフ解除後です。手順は `bridge/mt5/README.md`。
+
+## OANDA 口座モード（デモ ⇄ 本口座・REST 任意）
+
+デスクで **耐久な有効口座** を切替できます（REST プローブ用・任意）。既定は **デモ口座**。切替は接続先の選択のみで、**自動売買はハードオフ**のままです。チャートの主配信は Yahoo のままです。
 
 | 名前 | 内容 |
 |------|------|
 | `OANDA_API_TOKEN` / `OANDA_ACCOUNT_ID` | Practice（デモ） |
-| `OANDA_LIVE_API_TOKEN` / `OANDA_LIVE_ACCOUNT_ID` | fxTrade **live**（本口座） |
+| `OANDA_LIVE_API_TOKEN` / `OANDA_LIVE_ACCOUNT_ID` | fxTrade **live**（本口座・REST 任意） |
 | `LIVE_BUDGET_JPY` | 予算目安（任意・非シークレット、既定 `200000`） |
 | `LIVE_LOT_JPY` | 1ロット換算円（任意・非シークレット、既定 `30000`） |
 
@@ -73,8 +86,11 @@ Cursor の App Secrets に同名を bind してから republish。**チャット
 | `GET /api/signals/recent` | サーバー監視のお知らせ + 固定/浮動仮損益 |
 | `POST /api/signals/tick` | シグナル監視 keepalive（`mtmOnly` で浮動/固定 PnL のみ） |
 | `GET`/`PUT /api/paper` | レガシー耐久ペーパー口座（UI 非表示・新規自動発注なし） |
-| `GET /api/broker/status` | 有効口座（demo\|live）接続準備（読み取りプローブ・`ordersEnabled: false`） |
+| `GET /api/broker/status` | 有効口座＋MT5ブリッジ状態（読み取り・`ordersEnabled: false`） |
 | `GET`/`PUT /api/broker/mode` | 耐久な口座モード切替（自動売買はオンにしない） |
+| `POST /api/broker/mt5/heartbeat` | ブリッジ心拍（`MT5_BRIDGE_TOKEN`） |
+| `GET /api/broker/mt5/intents` | ブリッジがインテントを claim（hard-off 時は空） |
+| `POST /api/broker/mt5/intents/[id]/ack` | 発注結果の ack/fail |
 | `instrumentation.ts` → `startSignalWatcher()` | 約1分周期のシグナル監視＋お知らせ＋TP/SL 固定仮損益／約15秒周期のシグナル仮損益 MTM（稼働中） |
 
 ### Web Push（任意・推奨）

@@ -1,0 +1,59 @@
+# MT5 Python ブリッジ（マネーゲーム）
+
+OANDA JP の **MT5標準API**（東京 TY3・スタンダードプラン）へ、クラウドアプリから注文インテントを橋渡しします。
+
+- クラウド（Next.js）: インテントを DB にキュー
+- このスクリプト（Windows PC / VPS）: ポーリング → MetaTrader5 で発注 → ack
+- **自動売買はクラウド側 `AUTO_TRADE_HARD_OFF` が true の間は実行しません**（`executeOrders: false`）
+
+## 前提
+
+1. OANDA マイページで **東京サーバー MT5 FX スタンダード** サブアカウントを作成
+2. Windows に [MetaTrader 5](https://www.metatrader5.com/) をインストールし、TY3 にログイン
+3. 同じ Windows に Python 3.10+ と本ディレクトリの依存を入れる
+4. クラウド App Secrets に `MT5_BRIDGE_TOKEN`（長いランダム文字列）を設定し、**同じ値**をこのブリッジにも設定
+
+## セットアップ
+
+```bat
+cd bridge\mt5
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+copy config.example.env config.env
+notepad config.env
+```
+
+`config.env` 例:
+
+```
+ENMYAKU_BASE_URL=https://enmyaku.apps.grok.bot
+MT5_BRIDGE_TOKEN=（App Secrets と同じ）
+MT5_LOGIN=（MT5 ログイン番号）
+MT5_PASSWORD=（MT5 パスワード・ローカルのみ）
+MT5_SERVER=OANDA-Japan-TY3
+POLL_SECONDS=5
+```
+
+パスワードは **ローカルの config.env のみ**。リポジトリやチャットに貼らないでください。
+
+## 起動
+
+MT5 を起動した状態で:
+
+```bat
+.venv\Scripts\activate
+python bridge.py
+```
+
+心拍がクラウドの「本口座設定 → MT5 ブリッジ」に反映されます。hard-off 中は注文を出さず、心拍と空ポーリングのみです。
+
+## API
+
+| メソッド | 経路 | 役割 |
+|---------|------|------|
+| `POST` | `/api/broker/mt5/heartbeat` | 心拍 |
+| `GET` | `/api/broker/mt5/intents` | キュー取得（claim） |
+| `POST` | `/api/broker/mt5/intents/{id}/ack` | 成功/失敗報告 |
+
+認証: `Authorization: Bearer <MT5_BRIDGE_TOKEN>`
