@@ -48,10 +48,15 @@ export function resetSignalRuleSet(): SignalRuleSet {
   return DEFAULT_RULE_SET;
 }
 
-/** Merge selected ranked winners into an active rule set (by rule id). */
+/**
+ * Apply「選択した候補を採用」— enable selected winners (best score per ruleId).
+ * Does not disable unchecked stickies; demote stays with always-on fail evidence
+ * or an explicit pack re-apply. Scope arg kept for call-site clarity / future UX.
+ */
 export function promoteCandidates(
   current: SignalRuleSet,
   winners: RankedCandidate[],
+  _rankedScope?: RankedCandidate[],
 ): SignalRuleSet {
   const byId = new Map<RuleId, RankedCandidate>();
   for (const w of winners) {

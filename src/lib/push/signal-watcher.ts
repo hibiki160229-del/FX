@@ -8,7 +8,10 @@ import {
   type EntryAlert,
   type RuleBtSnapshot,
 } from "@/lib/alerts";
-import { getAnalysisStore } from "@/lib/analysis/server-store";
+import {
+  ensureAnalysisStoreHydrated,
+  getAnalysisStore,
+} from "@/lib/analysis/server-store";
 import type { RuleId } from "@/lib/signals";
 import { fetchUsdJpyOhlcv } from "@/lib/data/fetch-ohlcv";
 import {
@@ -173,9 +176,10 @@ async function announceAlerts(
   const flat = alertsByInterval.flatMap(({ interval, alerts }) =>
     alerts.map((alert) => ({ interval, alert })),
   );
+  const ruleBtLookup = await deskRuleBtLookup();
   const resolved = resolveOppositeEntryAlerts(
     flat.map((row) => row.alert),
-    { blockedSides, ruleBtLookup: deskRuleBtLookup() },
+    { blockedSides, ruleBtLookup },
   );
   const keepIds = new Set(resolved.map((a) => a.id));
   const candidates = flat.filter((row) => keepIds.has(row.alert.id));
@@ -238,15 +242,17 @@ async function announceAlerts(
 }
 
 /** Desk 1m rule set: prefer analysis-promoted active set (open-desk parity). */
-function desk1mRuleSet() {
-  const store = getAnalysisStore();
+async function desk1mRuleSet() {
+  const store = await ensureAnalysisStoreHydrated();
   if (store.promotedCount > 0) return store.activeRuleSet;
   return getRuleSetForInterval(DESK_OHLCV_INTERVAL);
 }
 
 /** Latest BT ranking for opposite-side WR → return → score picks. */
-function deskRuleBtLookup(): Map<RuleId, RuleBtSnapshot> | undefined {
-  const store = getAnalysisStore();
+async function deskRuleBtLookup(): Promise<
+  Map<RuleId, RuleBtSnapshot> | undefined
+> {
+  const store = await ensureAnalysisStoreHydrated();
   const ranked = store.lastResult?.ranked;
   if (!ranked || ranked.length === 0) return undefined;
   return buildRuleBtLookup(ranked, store.activeRuleSet);
@@ -286,13 +292,13 @@ async function tickDesk1mFire(): Promise<Desk1mFireResult> {
   if (payload.bars.length < 40) return empty();
 
   const quote = await resolveLiveQuote();
-  const ruleSet = desk1mRuleSet();
+  const ruleSet = await desk1mRuleSet();
   const fire = evaluateDeskEntryFire({
     bars: payload.bars,
     quote,
     interval: DESK_OHLCV_INTERVAL,
     ruleSet,
-    ruleBtLookup: deskRuleBtLookup(),
+    ruleBtLookup: await deskRuleBtLookup(),
   });
   if (fire.bars.length < 40) return empty();
 
@@ -356,6 +362,7 @@ export async function tickSignalWatch(): Promise<SignalTickResult> {
   }
 
   const quote = await resolveLiveQuote();
+  const ruleBtLookup = await deskRuleBtLookup();
   const alertsByInterval: Array<{ interval: string; alerts: EntryAlert[] }> =
     [];
   if (series.length > 0 && hints.length > 0) {
@@ -373,7 +380,7 @@ export async function tickSignalWatch(): Promise<SignalTickResult> {
         interval,
         alerts: buildEntryAlerts(tfHints, bars, mark, {
           allowClosedBarConfirm: true,
-          ruleBtLookup: deskRuleBtLookup(),
+          ruleBtLookup,
         }),
       });
     }

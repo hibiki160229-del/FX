@@ -118,6 +118,8 @@ export function TradingDesk({ initial }: Props) {
   );
   const [indicators, setIndicators] = useState<IndicatorState>(DEFAULT_INDICATORS);
   const [ruleSet, setRuleSet] = useState<SignalRuleSet>(DEFAULT_RULE_SET);
+  /** False until localStorage stickies are loaded — blocks DEFAULT sync wipe. */
+  const [rulesReady, setRulesReady] = useState(false);
   const [loading, setLoading] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [pollError, setPollError] = useState<string | null>(null);
@@ -139,6 +141,7 @@ export function TradingDesk({ initial }: Props) {
 
   useEffect(() => {
     setRuleSet(loadSignalRuleSet());
+    setRulesReady(true);
     setNotices(loadNotices());
     setFixedPnlWipeEpoch(loadFixedPnlWipeEpoch());
     // Seed 固定仮損益 from device cache before server round-trip so a wiped
@@ -832,7 +835,11 @@ export function TradingDesk({ initial }: Props) {
         <p className="desk__panel-lead">
           通過ルールをシグナルに載せ続けます。ワンショット実行は不要です。
         </p>
-        <AutoAnalysis ruleSet={ruleSet} onRuleSetChange={setRuleSet} />
+        <AutoAnalysis
+          ruleSet={ruleSet}
+          onRuleSetChange={setRuleSet}
+          rulesReady={rulesReady}
+        />
       </CollapsibleSection>
     </div>
   );

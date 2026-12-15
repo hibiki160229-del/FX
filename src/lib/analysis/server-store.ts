@@ -1,4 +1,8 @@
 import { DEFAULT_RULE_SET, type SignalRuleSet } from "@/lib/signals";
+import {
+  loadDurableActiveRuleSet,
+  saveDurableActiveRuleSet,
+} from "./durable-rules";
 import { mergeAutoPromote } from "./promote";
 import type { AnalysisRunResult } from "./types";
 
@@ -36,10 +40,14 @@ type Store = {
   lastResult: AnalysisRunResult | null;
   activeRuleSet: SignalRuleSet;
   runningSince: number | null;
+  /** Bumped on every in-memory write so hydrate cannot clobber a newer adopt. */
+  rulesEpoch: number;
 };
 
 const g = globalThis as typeof globalThis & {
   __enmyakuAnalysisStore?: Store;
+  __enmyakuAnalysisHydrate?: Promise<void> | null;
+  __enmyakuAnalysisHydrated?: boolean;
 };
 
 function createStore(): Store {
@@ -53,6 +61,7 @@ function createStore(): Store {
     lastResult: null,
     activeRuleSet: structuredClone(DEFAULT_RULE_SET),
     runningSince: null,
+    rulesEpoch: 0,
   };
 }
 
@@ -61,6 +70,45 @@ export function getAnalysisStore(): Store {
     g.__enmyakuAnalysisStore = createStore();
   }
   return g.__enmyakuAnalysisStore;
+}
+
+/**
+ * Load durable activeRuleSet once per process. Skips apply when a concurrent
+ * setActiveRuleSet already advanced rulesEpoch (user adopt won the race).
+ */
+export async function ensureAnalysisStoreHydrated(
+  store: Store = getAnalysisStore(),
+): Promise<Store> {
+  if (g.__enmyakuAnalysisHydrated) return store;
+  if (!g.__enmyakuAnalysisHydrate) {
+    const epochAtStart = store.rulesEpoch;
+    g.__enmyakuAnalysisHydrate = loadDurableActiveRuleSet()
+      .then((loaded) => {
+        if (loaded && store.rulesEpoch === epochAtStart) {
+          store.activeRuleSet = structuredClone(loaded);
+          store.promotedCount = loaded.rules.filter((r) => r.enabled).length;
+          if (store.promotedCount > 0) {
+            store.autoPromoted = true;
+          }
+        }
+      })
+      .catch(() => {
+        /* keep DEFAULT until a PUT / promote writes */
+      })
+      .finally(() => {
+        g.__enmyakuAnalysisHydrated = true;
+      });
+  }
+  await g.__enmyakuAnalysisHydrate;
+  return store;
+}
+
+async function persistActiveRuleSet(store: Store): Promise<void> {
+  try {
+    await saveDurableActiveRuleSet(store.activeRuleSet);
+  } catch {
+    // In-memory stickies still apply this process; next PUT / promote retries.
+  }
 }
 
 function slimResult(result: AnalysisRunResult): AnalysisRunResult {
@@ -78,7 +126,7 @@ export function beginRun(store: Store = getAnalysisStore()): boolean {
   return true;
 }
 
-export function finishRunOk(
+export async function finishRunOk(
   result: AnalysisRunResult,
   opts: {
     autoPromote: boolean;
@@ -99,8 +147,10 @@ export function finishRunOk(
     // and wiped user-adopted stickies on each ~5m cycle.
     const merged = mergeAutoPromote(store.activeRuleSet, result.ranked);
     store.activeRuleSet = structuredClone(merged.next);
+    store.rulesEpoch += 1;
     store.autoPromoted = true;
     store.promotedCount = merged.promotedCount;
+    await persistActiveRuleSet(store);
   }
 }
 
@@ -117,11 +167,18 @@ export function finishRunError(
   store.autoPromoted = false;
 }
 
-export function setActiveRuleSet(
+export async function setActiveRuleSet(
   set: SignalRuleSet,
   store: Store = getAnalysisStore(),
 ) {
+  await ensureAnalysisStoreHydrated(store);
   store.activeRuleSet = structuredClone(set);
+  store.rulesEpoch += 1;
+  store.promotedCount = set.rules.filter((r) => r.enabled).length;
+  if (store.promotedCount > 0) {
+    store.autoPromoted = true;
+  }
+  await persistActiveRuleSet(store);
 }
 
 export function getLoopSnapshot(
