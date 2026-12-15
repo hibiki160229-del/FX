@@ -27,8 +27,9 @@ export function matchingLiveCandidateIds(
 
 /**
  * Checkbox defaults: prefer currently adopted (live) candidates so the list
- * reflects sticky/activeRuleSet. If nothing live matches this ranking, fall
- * back to the top floor-passers for first-run adopt UX.
+ * reflects sticky/activeRuleSet. Fall back to top floor-passers only when
+ * nothing is enabled yet — never replace stickies with an unrelated top-5
+ * (that made checks look cleared after the next analysis asOf).
  */
 export function defaultCandidateSelection(
   ranked: RankedCandidate[],
@@ -36,9 +37,19 @@ export function defaultCandidateSelection(
 ): Set<string> {
   const live = matchingLiveCandidateIds(ranked, ruleSet);
   if (live.size > 0) return live;
+  if (ruleSet.rules.some((r) => r.enabled)) return live;
   return new Set(
     ranked.filter((r) => r.passed).slice(0, 5).map((r) => r.id),
   );
+}
+
+/** True when this row should show as checked: live sticky or adopt queue. */
+export function isCandidateChecked(
+  candidate: RankedCandidate,
+  ruleSet: SignalRuleSet,
+  selected: Set<string>,
+): boolean {
+  return selected.has(candidate.id) || isLiveCandidate(candidate, ruleSet);
 }
 
 export function isLiveCandidate(

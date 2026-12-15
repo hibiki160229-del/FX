@@ -6,6 +6,7 @@ import { DEFAULT_RULE_SET } from "../src/lib/signals/definitions";
 import {
   defaultCandidateSelection,
   displayRankedCandidates,
+  isCandidateChecked,
   isLiveCandidate,
   matchingLiveCandidateIds,
   mergeAutoPromote,
@@ -230,6 +231,41 @@ ma.enabled = false;
   const shown = displayRankedCandidates(ranked, base, 3);
   assert(shown.some((r) => r.id === "bb-live"), "live bb pinned into display window");
   assert(shown[0]!.id === "bb-live", "live row sorted ahead of higher-score non-live");
+}
+
+// 8) Delayed asOf reseed must not invent top-5 when stickies exist but are
+// absent from this ranked slice — and live rows stay checked via isLive.
+{
+  const stickyOnly = structuredClone(base);
+  // Enable a rule whose exact params are NOT in ranked
+  const bounce = stickyOnly.rules.find((r) => r.id === "ma_bounce")!;
+  bounce.enabled = true;
+  const ranked = [
+    cand({
+      id: "ma-other",
+      ruleId: "ma_cross",
+      params: { fast: 10, slow: 30 },
+      passed: true,
+      score: 0.9,
+    }),
+  ];
+  const sel = defaultCandidateSelection(ranked, stickyOnly);
+  assert(sel.size === 0, "no top-5 fallback while stickies enabled");
+  const liveRow = cand({
+    id: "bounce-live",
+    ruleId: "ma_bounce",
+    params: bounce.params,
+    passed: true,
+    score: 0.2,
+  });
+  assert(
+    isCandidateChecked(liveRow, stickyOnly, new Set()),
+    "live row stays checked even with empty selected set",
+  );
+  assert(
+    !isCandidateChecked(ranked[0]!, stickyOnly, new Set()),
+    "non-live non-selected stays unchecked",
+  );
 }
 
 console.log("verify-merge-auto-promote: ok");

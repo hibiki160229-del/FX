@@ -17,6 +17,7 @@ export {
   activeRuleCandidates,
   defaultCandidateSelection,
   displayRankedCandidates,
+  isCandidateChecked,
   isLiveCandidate,
   matchingLiveCandidateIds,
   mergeAutoPromote,
