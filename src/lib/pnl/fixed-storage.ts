@@ -65,6 +65,51 @@ export function clearFixedPnlLocal() {
   window.localStorage.removeItem(FIXED_PNL_STORAGE_KEY);
 }
 
+function copyLocalRow(
+  r: FixedPnlLocalRow,
+  opts?: { materializeSettle?: boolean },
+): FixedPnlLocalRow {
+  const row: FixedPnlLocalRow = {
+    key: r.key,
+    title: r.title.slice(0, 240),
+    when: r.when,
+    zone: r.zone,
+    pnl: normalizeFixedPnlYen(r.pnl),
+    kind: "signal",
+  };
+  if (r.side) row.side = r.side;
+  if (typeof r.valuedAt === "number" && Number.isFinite(r.valuedAt)) {
+    row.valuedAt = r.valuedAt;
+  }
+  if (typeof r.updatedAt === "number" && Number.isFinite(r.updatedAt) && r.updatedAt > 0) {
+    row.updatedAt = r.updatedAt;
+  } else if (opts?.materializeSettle) {
+    // Persist a stable settle ms so the calendar does not keep falling back
+    // to notice `when` and then jumping when a freeze time arrives later.
+    row.updatedAt = r.when;
+  }
+  return row;
+}
+
+/** Soft-cap order: prefer settle time so day cells are not trimmed by notice age. */
+function settleRank(r: FixedPnlLocalRow): number {
+  return typeof r.updatedAt === "number" && Number.isFinite(r.updatedAt) && r.updatedAt > 0
+    ? r.updatedAt
+    : r.when;
+}
+
+/**
+ * Allow missing settle → fill, or one upgrade from notice-time stamp (`updatedAt === when`)
+ * to a later real freeze time. Never move an already-distinct freeze settle.
+ */
+function canUpgradeSettle(prev: FixedPnlLocalRow, nextUpdatedAt: number): boolean {
+  if (!(typeof nextUpdatedAt === "number" && nextUpdatedAt > 0)) return false;
+  const p = prev.updatedAt;
+  if (!(typeof p === "number" && p > 0)) return true;
+  if (p === prev.when && nextUpdatedAt > p) return true;
+  return false;
+}
+
 export function loadFixedPnlLocal(): FixedPnlLocalRow[] {
   if (typeof window === "undefined") return [];
   try {
@@ -77,12 +122,8 @@ export function loadFixedPnlLocal(): FixedPnlLocalRow[] {
       .filter(isRow)
       .filter((r) => isNoticeSideFixedKey(r.key, r.kind))
       .filter((r) => r.when >= wipeEpoch)
-      .map((r) => ({
-        ...r,
-        kind: "signal" as const,
-        pnl: normalizeFixedPnlYen(r.pnl),
-      }))
-      .sort((a, b) => b.when - a.when)
+      .map((r) => copyLocalRow(r))
+      .sort((a, b) => settleRank(b) - settleRank(a))
       .slice(0, FIXED_PNL_HISTORY_MAX);
   } catch {
     return [];
@@ -96,34 +137,19 @@ export function saveFixedPnlLocal(items: FixedPnlLocalRow[]) {
     .filter(isRow)
     .filter((r) => isNoticeSideFixedKey(r.key, r.kind))
     .filter((r) => r.when >= wipeEpoch)
-    .map((r) => {
-      const row: FixedPnlLocalRow = {
-        key: r.key,
-        title: r.title.slice(0, 240),
-        when: r.when,
-        zone: r.zone,
-        pnl: normalizeFixedPnlYen(r.pnl),
-        kind: "signal",
-      };
-      if (r.side) row.side = r.side;
-      if (typeof r.valuedAt === "number" && Number.isFinite(r.valuedAt)) {
-        row.valuedAt = r.valuedAt;
-      }
-      if (typeof r.updatedAt === "number" && Number.isFinite(r.updatedAt)) {
-        row.updatedAt = r.updatedAt;
-      }
-      return row;
-    })
-    .sort((a, b) => b.when - a.when)
+    .map((r) => copyLocalRow(r, { materializeSettle: true }))
+    .sort((a, b) => settleRank(b) - settleRank(a))
     .slice(0, FIXED_PNL_HISTORY_MAX);
   window.localStorage.setItem(FIXED_PNL_STORAGE_KEY, JSON.stringify(next));
 }
 
 /**
- * Union by key — first writer wins (sticky freeze).
- * `base` is kept on conflict; `incoming` only fills missing keys.
- * Desk sync passes server rows as `base` so closed-app freezes show promptly;
- * local fills only keys the server has not stored (accidental empty remote).
+ * Union by key — first writer wins for freeze fields (pnl / zone / when).
+ * `base` wins on conflict; `incoming` only adds missing keys.
+ * Missing settle metadata on `base` is filled from `incoming` (updatedAt /
+ * valuedAt / side) so legacy local rows stop flipping calendar days when a
+ * sticky freeze time arrives later.
+ * Desk sync passes server rows as `base` so closed-app freezes show promptly.
  */
 export function mergeFixedPnlRows(
   base: FixedPnlLocalRow[],
@@ -134,16 +160,38 @@ export function mergeFixedPnlRows(
   for (const r of base) {
     if (!isRow(r) || !isNoticeSideFixedKey(r.key, r.kind)) continue;
     if (r.when < wipeEpoch) continue;
-    map.set(r.key, { ...r, kind: "signal", pnl: normalizeFixedPnlYen(r.pnl) });
+    map.set(r.key, copyLocalRow(r));
   }
   for (const r of incoming) {
     if (!isRow(r) || !isNoticeSideFixedKey(r.key, r.kind)) continue;
     if (r.when < wipeEpoch) continue;
-    if (map.has(r.key)) continue;
-    map.set(r.key, { ...r, kind: "signal", pnl: normalizeFixedPnlYen(r.pnl) });
+    const next = copyLocalRow(r);
+    const prev = map.get(r.key);
+    if (!prev) {
+      map.set(r.key, next);
+      continue;
+    }
+    // Sticky freeze yen/zone/when; fill/upgrade settle metadata only.
+    const filled: FixedPnlLocalRow = { ...prev };
+    if (
+      typeof next.updatedAt === "number" &&
+      next.updatedAt > 0 &&
+      canUpgradeSettle(filled, next.updatedAt)
+    ) {
+      filled.updatedAt = next.updatedAt;
+    }
+    if (
+      !(typeof filled.valuedAt === "number" && Number.isFinite(filled.valuedAt)) &&
+      typeof next.valuedAt === "number" &&
+      Number.isFinite(next.valuedAt)
+    ) {
+      filled.valuedAt = next.valuedAt;
+    }
+    if (!filled.side && next.side) filled.side = next.side;
+    map.set(r.key, filled);
   }
   return [...map.values()]
-    .sort((a, b) => b.when - a.when)
+    .sort((a, b) => settleRank(b) - settleRank(a))
     .slice(0, FIXED_PNL_HISTORY_MAX);
 }
 

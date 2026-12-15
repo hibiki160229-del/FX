@@ -210,17 +210,33 @@ export function TradingDesk({ initial }: Props) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          items: missing.map((r) => ({
-            key: r.key,
-            title: r.title,
-            when: r.when,
-            zone: r.zone,
-            pnl: r.pnl,
-            kind: r.kind,
-            side: r.side ?? "long",
-            valuedAt: r.valuedAt ?? r.when,
-            updatedAt: r.updatedAt ?? r.when,
-          })),
+          items: missing.map((r) => {
+            const item: Record<string, unknown> = {
+              key: r.key,
+              title: r.title,
+              when: r.when,
+              zone: r.zone,
+              pnl: r.pnl,
+              kind: r.kind,
+              side: r.side ?? "long",
+              valuedAt:
+                typeof r.valuedAt === "number" && Number.isFinite(r.valuedAt)
+                  ? r.valuedAt
+                  : r.when,
+            };
+            // Only send a real freeze settle time. Do NOT stamp notice `when`
+            // as updatedAt — that re-bucketed past calendar days when catch-up
+            // raced keepalive (yesterday nets kept moving).
+            if (
+              typeof r.updatedAt === "number" &&
+              Number.isFinite(r.updatedAt) &&
+              r.updatedAt > 0 &&
+              r.updatedAt !== r.when
+            ) {
+              item.updatedAt = r.updatedAt;
+            }
+            return item;
+          }),
         }),
       });
       if (result.ok) uploadedLocalFixed.current = true;

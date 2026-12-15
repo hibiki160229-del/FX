@@ -269,8 +269,13 @@ export function FixedPnlPanel({
       }
     >();
     for (const r of remoteFixed) {
+      // Prefer sticky freeze time; never use mark-price valuedAt as a day key.
+      // If updatedAt is missing, leave settledAt unset so overview falls back
+      // to when once — merge/save then materializes to stop further flips.
       const settledAt =
-        typeof r.updatedAt === "number" && Number.isFinite(r.updatedAt)
+        typeof r.updatedAt === "number" &&
+        Number.isFinite(r.updatedAt) &&
+        r.updatedAt > 0
           ? r.updatedAt
           : undefined;
       map.set(r.key, {
