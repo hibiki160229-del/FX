@@ -4,6 +4,7 @@ import {
   ANALYSIS_INTERVAL_MS,
   ANALYSIS_KEEPALIVE_MS,
   ANALYSIS_STATUS_POLL_MS,
+  augmentRankedWithDeskLive,
   defaultCandidateSelection,
   displayRankedCandidates,
   isCandidateChecked,
@@ -356,9 +357,9 @@ export function AutoAnalysis({
 
   const promoteSelected = () => {
     if (!result) return;
-    // Include live sticky rows (checkbox may be on via isLiveCandidate even
-    // when selected was cleared by a later status poll).
-    const winners = result.ranked.filter(
+    // Include live sticky rows (incl. desk-live placeholders after reload).
+    const pool = augmentRankedWithDeskLive(result.ranked, ruleSetRef.current);
+    const winners = pool.filter(
       (r) => selected.has(r.id) || isLiveCandidate(r, ruleSetRef.current),
     );
     if (winners.length === 0) {
@@ -370,7 +371,7 @@ export function AutoAnalysis({
     onRuleSetChange(next);
     holdServerRulesAsOf.current = result.asOf;
     // Keep the rows the user just adopted checked (winner ids), plus any
-    // other exact live matches — don't rely only on top-N / live-active ids.
+    // other exact live matches — including desk-live ids after reload.
     const live = matchingLiveCandidateIds(result.ranked, next);
     for (const w of winners) live.add(w.id);
     setSelected(live);

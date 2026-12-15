@@ -5,18 +5,69 @@ function paramsKey(ruleId: RuleId, params: unknown): string {
   return `${ruleId}:${JSON.stringify(params)}`;
 }
 
+const DESK_LIVE_PREFIX = "desk-live:";
+
+/** Placeholder row for an enabled desk rule missing from the ranked list. */
+export function deskLivePlaceholder(
+  rule: SignalRuleSet["rules"][number],
+): RankedCandidate {
+  return {
+    id: `${DESK_LIVE_PREFIX}${rule.id}:${JSON.stringify(rule.params)}`,
+    ruleId: rule.id,
+    labelJa: rule.labelJa,
+    params: rule.params as never,
+    source: "seed",
+    note: "採用中（デスク）",
+    metrics: {
+      totalReturn: 0,
+      maxDrawdown: 0,
+      winRate: 0,
+      tradeCount: 0,
+      profitFactor: 0,
+    },
+    score: Number.POSITIVE_INFINITY,
+    passed: true,
+    failReasons: [],
+  };
+}
+
+/**
+ * Ensure every enabled sticky appears in the candidate pool (reload / slim
+ * localStorage ranked often omit exact live params → checks looked cleared).
+ */
+export function augmentRankedWithDeskLive(
+  ranked: RankedCandidate[],
+  ruleSet: SignalRuleSet,
+): RankedCandidate[] {
+  const covered = new Set<RuleId>();
+  for (const c of ranked) {
+    const rule = ruleSet.rules.find((r) => r.id === c.ruleId);
+    if (
+      rule?.enabled &&
+      JSON.stringify(rule.params) === JSON.stringify(c.params)
+    ) {
+      covered.add(c.ruleId);
+    }
+  }
+  const missing = ruleSet.rules
+    .filter((r) => r.enabled && !covered.has(r.id))
+    .map(deskLivePlaceholder);
+  return missing.length === 0 ? ranked : [...missing, ...ranked];
+}
+
 /** Candidate ids whose ruleId+params match an enabled live desk rule. */
 export function matchingLiveCandidateIds(
   ranked: RankedCandidate[],
   ruleSet: SignalRuleSet,
 ): Set<string> {
+  const pool = augmentRankedWithDeskLive(ranked, ruleSet);
   const live = new Map(
     ruleSet.rules
       .filter((r) => r.enabled)
       .map((r) => [r.id, JSON.stringify(r.params)] as const),
   );
   const ids = new Set<string>();
-  for (const c of ranked) {
+  for (const c of pool) {
     const paramsJson = live.get(c.ruleId);
     if (paramsJson != null && JSON.stringify(c.params) === paramsJson) {
       ids.add(c.id);
@@ -62,28 +113,28 @@ export function isLiveCandidate(
 }
 
 /**
- * Ranked rows for the adopt UI: pin exact live matches first so「採用中」and
- * checkboxes stay visible after adopt (live rows can otherwise fall outside
- * the top-N score window and look "unchecked").
- * Prefer non-`live-active:` ids when params collide so the row id matches what
- * the user checked from seeds/search.
+ * Ranked rows for the adopt UI: inject missing desk stickies, then pin live
+ * matches first so「採用中」and checkboxes survive reload and asOf reseeds.
+ * Prefer non-`live-active:` / non-`desk-live:` ids when params collide so the
+ * row id matches what the user checked from seeds/search.
  */
 export function displayRankedCandidates(
   ranked: RankedCandidate[],
   ruleSet: SignalRuleSet,
   limit = 12,
 ): RankedCandidate[] {
-  const liveIds = matchingLiveCandidateIds(ranked, ruleSet);
+  const pool = augmentRankedWithDeskLive(ranked, ruleSet);
+  const liveIds = matchingLiveCandidateIds(pool, ruleSet);
   const head: RankedCandidate[] = [];
   const tail: RankedCandidate[] = [];
-  for (const r of ranked) {
+  for (const r of pool) {
     if (liveIds.has(r.id) || isLiveCandidate(r, ruleSet)) head.push(r);
     else tail.push(r);
   }
   head.sort((a, b) => {
-    const aPref = a.id.startsWith("live-active:") ? 1 : 0;
-    const bPref = b.id.startsWith("live-active:") ? 1 : 0;
-    return aPref - bPref;
+    const pref = (id: string) =>
+      id.startsWith("live-active:") || id.startsWith(DESK_LIVE_PREFIX) ? 1 : 0;
+    return pref(a.id) - pref(b.id);
   });
   const seenParams = new Set<string>();
   const out: RankedCandidate[] = [];

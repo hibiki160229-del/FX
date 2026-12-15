@@ -15,7 +15,9 @@ export { seedCandidates } from "./seeds";
 export { youtubeCandidates } from "./youtube";
 export {
   activeRuleCandidates,
+  augmentRankedWithDeskLive,
   defaultCandidateSelection,
+  deskLivePlaceholder,
   displayRankedCandidates,
   isCandidateChecked,
   isLiveCandidate,
