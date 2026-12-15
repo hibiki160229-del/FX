@@ -5,6 +5,7 @@
 import { DEFAULT_RULE_SET } from "../src/lib/signals/definitions";
 import {
   defaultCandidateSelection,
+  displayRankedCandidates,
   isLiveCandidate,
   matchingLiveCandidateIds,
   mergeAutoPromote,
@@ -190,6 +191,45 @@ ma.enabled = false;
     next.rules.find((r) => r.id === "rsi_reversal")!.enabled,
     "existing rsi sticky kept when adopting ma",
   );
+}
+
+// 7) Display list pins live matches so adopt checkboxes stay visible
+{
+  const liveRow = cand({
+    id: "bb-live",
+    ruleId: "bb_touch",
+    params: bb.params,
+    passed: true,
+    score: 0.1,
+  });
+  const ranked = [
+    cand({
+      id: "ma-top",
+      ruleId: "ma_cross",
+      params: { fast: 10, slow: 30 },
+      passed: true,
+      score: 0.99,
+    }),
+    cand({
+      id: "ema-top",
+      ruleId: "ema_cross",
+      params: { fast: 5, slow: 20 },
+      passed: true,
+      score: 0.98,
+    }),
+    cand({
+      id: "macd-top",
+      ruleId: "macd_hist_flip",
+      params: { fast: 12, slow: 26, signal: 9 },
+      passed: true,
+      score: 0.97,
+    }),
+    // many high scorers would push bb out of top-3 without pinning
+    liveRow,
+  ];
+  const shown = displayRankedCandidates(ranked, base, 3);
+  assert(shown.some((r) => r.id === "bb-live"), "live bb pinned into display window");
+  assert(shown[0]!.id === "bb-live", "live row sorted ahead of higher-score non-live");
 }
 
 console.log("verify-merge-auto-promote: ok");

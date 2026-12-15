@@ -51,6 +51,42 @@ export function isLiveCandidate(
 }
 
 /**
+ * Ranked rows for the adopt UI: pin exact live matches first so「採用中」and
+ * checkboxes stay visible after adopt (live rows can otherwise fall outside
+ * the top-N score window and look "unchecked").
+ * Prefer non-`live-active:` ids when params collide so the row id matches what
+ * the user checked from seeds/search.
+ */
+export function displayRankedCandidates(
+  ranked: RankedCandidate[],
+  ruleSet: SignalRuleSet,
+  limit = 12,
+): RankedCandidate[] {
+  const liveIds = matchingLiveCandidateIds(ranked, ruleSet);
+  const head: RankedCandidate[] = [];
+  const tail: RankedCandidate[] = [];
+  for (const r of ranked) {
+    if (liveIds.has(r.id) || isLiveCandidate(r, ruleSet)) head.push(r);
+    else tail.push(r);
+  }
+  head.sort((a, b) => {
+    const aPref = a.id.startsWith("live-active:") ? 1 : 0;
+    const bPref = b.id.startsWith("live-active:") ? 1 : 0;
+    return aPref - bPref;
+  });
+  const seenParams = new Set<string>();
+  const out: RankedCandidate[] = [];
+  for (const r of [...head, ...tail]) {
+    const key = `${r.ruleId}:${JSON.stringify(r.params)}`;
+    if (seenParams.has(key)) continue;
+    seenParams.add(key);
+    out.push(r);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/**
  * Merge always-on BT results into the live rule set without wiping stickies.
  *
  * - Auto-adopt: enable disabled rules when a candidate for that id passed floors.

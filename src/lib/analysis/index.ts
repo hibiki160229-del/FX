@@ -16,6 +16,7 @@ export { youtubeCandidates } from "./youtube";
 export {
   activeRuleCandidates,
   defaultCandidateSelection,
+  displayRankedCandidates,
   isLiveCandidate,
   matchingLiveCandidateIds,
   mergeAutoPromote,
