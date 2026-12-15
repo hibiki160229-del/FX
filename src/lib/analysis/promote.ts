@@ -103,6 +103,48 @@ export function isCandidateChecked(
   return selected.has(candidate.id) || isLiveCandidate(candidate, ruleSet);
 }
 
+/**
+ * 「そっちで全部チェック入れて」— every enabled sticky gets a selected id
+ * (desk-live placeholders included). Use on hydrate / reload / after adopt.
+ */
+export function selectAllAdopted(
+  ranked: RankedCandidate[],
+  ruleSet: SignalRuleSet,
+): Set<string> {
+  return matchingLiveCandidateIds(ranked, ruleSet);
+}
+
+/**
+ * Status packs must not wipe desk stickies the browser still holds (common
+ * after hard reload when PUT and status race, or durable hydrate lags).
+ * Re-apply any locally enabled rule the server disabled or param-mismatched.
+ */
+export function mergePreferLocalStickies(
+  local: SignalRuleSet,
+  server: SignalRuleSet,
+): SignalRuleSet {
+  const localById = new Map(local.rules.map((r) => [r.id, r] as const));
+  return {
+    version: 1,
+    pair: "USD/JPY",
+    rules: server.rules.map((sr) => {
+      const lr = localById.get(sr.id);
+      if (!lr?.enabled) return sr;
+      if (
+        !sr.enabled ||
+        JSON.stringify(sr.params) !== JSON.stringify(lr.params)
+      ) {
+        return {
+          ...sr,
+          enabled: true,
+          params: lr.params as never,
+        };
+      }
+      return sr;
+    }),
+  };
+}
+
 export function isLiveCandidate(
   candidate: RankedCandidate,
   ruleSet: SignalRuleSet,

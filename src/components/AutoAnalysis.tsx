@@ -10,11 +10,12 @@ import {
   isCandidateChecked,
   isLiveCandidate,
   loadLastAnalysis,
-  matchingLiveCandidateIds,
+  mergePreferLocalStickies,
   promoteCandidates,
   promoteSuggested,
   saveLastAnalysis,
   saveSignalRuleSet,
+  selectAllAdopted,
   type AnalysisLoopSnapshot,
   type AnalysisRunResult,
   type RankedCandidate,
@@ -163,7 +164,12 @@ export function AutoAnalysis({
           appliedAsOf.current = snapshot.asOf;
         } else {
           holdServerRulesAsOf.current = null;
-          liveRules = snapshot.activeRuleSet;
+          // Hard reload race: status can still carry a thinner pack than the
+          // desk localStorage stickies we just PUT — never drop those.
+          liveRules = mergePreferLocalStickies(
+            ruleSetRef.current,
+            snapshot.activeRuleSet,
+          );
           if (!ruleSetsEqual(liveRules, ruleSetRef.current)) {
             saveSignalRuleSet(liveRules);
             onRuleSetChangeRef.current(liveRules);
@@ -175,19 +181,18 @@ export function AutoAnalysis({
         }
       }
 
-      // On new analysis asOf: sync selection to live matches. Never wipe an
-      // existing sticky selection down to an unrelated top-5 passer list —
-      // that is what made checks vanish "a little later" after adopt.
-      if (analysis && analysis.asOf !== selectedAsOf.current) {
-        selectedAsOf.current = analysis.asOf;
-        const live = matchingLiveCandidateIds(analysis.ranked, liveRules);
-        if (live.size > 0) {
-          setSelected(live);
-        } else if (!liveRules.rules.some((r) => r.enabled)) {
-          setSelected(defaultCandidateSelection(analysis.ranked, liveRules));
+      // Always check every adopted rule (reload + asOf). User:「全部チェック入れて」.
+      const ranked = analysis?.ranked ?? null;
+      if (ranked) {
+        if (analysis && analysis.asOf !== selectedAsOf.current) {
+          selectedAsOf.current = analysis.asOf;
         }
-        // else: keep current selected; live rows still render checked via
-        // isCandidateChecked → isLiveCandidate.
+        const adopted = selectAllAdopted(ranked, liveRules);
+        if (adopted.size > 0) {
+          setSelected(adopted);
+        } else if (!liveRules.rules.some((r) => r.enabled)) {
+          setSelected(defaultCandidateSelection(ranked, liveRules));
+        }
       }
     },
     [showFlash],
@@ -248,7 +253,8 @@ export function AutoAnalysis({
     if (last) {
       setResult(last);
       selectedAsOf.current = last.asOf;
-      setSelected(defaultCandidateSelection(last.ranked, ruleSetRef.current));
+      // Hard reload: check every sticky immediately (desk-live if needed).
+      setSelected(selectAllAdopted(last.ranked, ruleSetRef.current));
     }
     // Push local stickies first so status/auto-promote cannot clobber them
     // with a stale server pack from before this session. Wait until
@@ -272,6 +278,25 @@ export function AutoAnalysis({
     // Arm once after localStorage hydrate; callbacks stay stable via refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rulesReady]);
+
+  // Whenever desk stickies change (hydrate / adopt), re-check all adopted.
+  useEffect(() => {
+    if (!rulesReady || !result) return;
+    const adopted = selectAllAdopted(result.ranked, ruleSet);
+    if (adopted.size === 0) return;
+    setSelected((prev) => {
+      let changed = adopted.size !== prev.size;
+      if (!changed) {
+        for (const id of adopted) {
+          if (!prev.has(id)) {
+            changed = true;
+            break;
+          }
+        }
+      }
+      return changed ? adopted : prev;
+    });
+  }, [rulesReady, ruleSet, result]);
 
   const runManual = async () => {
     setRunning(true);
@@ -370,9 +395,7 @@ export function AutoAnalysis({
     saveSignalRuleSet(next);
     onRuleSetChange(next);
     holdServerRulesAsOf.current = result.asOf;
-    // Keep the rows the user just adopted checked (winner ids), plus any
-    // other exact live matches — including desk-live ids after reload.
-    const live = matchingLiveCandidateIds(result.ranked, next);
+    const live = selectAllAdopted(result.ranked, next);
     for (const w of winners) live.add(w.id);
     setSelected(live);
     void syncRulesToServer(next).then((ok) => {
@@ -391,7 +414,7 @@ export function AutoAnalysis({
     const next = promoteSuggested(result.suggestedRuleSet);
     onRuleSetChange(next);
     holdServerRulesAsOf.current = result.asOf;
-    setSelected(matchingLiveCandidateIds(result.ranked, next));
+    setSelected(selectAllAdopted(result.ranked, next));
     void syncRulesToServer(next).then((ok) => {
       showFlash(
         ok

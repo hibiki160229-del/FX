@@ -11,6 +11,8 @@ import {
   isLiveCandidate,
   matchingLiveCandidateIds,
   mergeAutoPromote,
+  mergePreferLocalStickies,
+  selectAllAdopted,
 } from "../src/lib/analysis/promote";
 import { promoteCandidates } from "../src/lib/analysis/storage";
 import type { RankedCandidate } from "../src/lib/analysis/types";
@@ -303,6 +305,30 @@ ma.enabled = false;
   assert(
     isCandidateChecked(bounceRow!, sticky, sel),
     "bounce sticky checked after reload",
+  );
+}
+
+// 10) Reload race: thinner server pack must not drop local stickies; select all
+{
+  const local = structuredClone(base);
+  const ma = local.rules.find((r) => r.id === "ma_cross")!;
+  ma.enabled = true;
+  ma.params = { fast: 10, slow: 30 };
+  const server = structuredClone(DEFAULT_RULE_SET); // thinner — ma off
+  const merged = mergePreferLocalStickies(local, server);
+  assert(
+    merged.rules.find((r) => r.id === "ma_cross")!.enabled,
+    "local ma sticky kept over thinner server pack",
+  );
+  assert(
+    (merged.rules.find((r) => r.id === "ma_cross")!.params as { fast: number })
+      .fast === 10,
+    "local ma params kept",
+  );
+  const all = selectAllAdopted([], merged);
+  assert(
+    [...all].some((id) => id.includes("ma_cross")),
+    "selectAllAdopted checks every sticky even with empty ranked",
   );
 }
 
