@@ -14,6 +14,7 @@ import {
   mergeAutoPromote,
   mergePreferLocalStickies,
   selectAllAdopted,
+  topDisplayedWinners,
 } from "../src/lib/analysis/promote";
 import {
   promoteCandidates,
@@ -392,6 +393,60 @@ ma.enabled = false;
   assert(
     !unioned.has("bb-search-12"),
     "same-asOf union does not re-add unchecked passers",
+  );
+}
+
+// 12) FX-137: topDisplayedWinners feeds adopt-all (best per ruleId on promote)
+{
+  const ranked = [
+    cand({
+      id: "bb-a",
+      ruleId: "bb_touch",
+      params: { period: 20, mult: 2 },
+      passed: true,
+      score: 0.9,
+    }),
+    cand({
+      id: "bb-b",
+      ruleId: "bb_touch",
+      params: { period: 14, mult: 2 },
+      passed: true,
+      score: 0.8,
+    }),
+    cand({
+      id: "rsi-a",
+      ruleId: "rsi_reversal",
+      params: { period: 14, oversold: 30, overbought: 70 },
+      passed: true,
+      score: 0.7,
+    }),
+    cand({
+      id: "fail-x",
+      ruleId: "ma_cross",
+      params: { fast: 10, slow: 30 },
+      passed: false,
+      score: 0.1,
+    }),
+  ];
+  const empty = structuredClone(DEFAULT_RULE_SET);
+  for (const r of empty.rules) r.enabled = false;
+  const winners = topDisplayedWinners(ranked, empty, 12);
+  assert(winners.some((w) => w.id === "bb-a"), "top includes high bb");
+  assert(winners.some((w) => w.id === "rsi-a"), "top includes rsi passer");
+  assert(!winners.some((w) => w.id === "fail-x"), "fails excluded from adopt");
+  const next = promoteCandidates(empty, winners, ranked);
+  assert(
+    next.rules.find((r) => r.id === "bb_touch")!.enabled,
+    "bb adopted from top display",
+  );
+  assert(
+    (next.rules.find((r) => r.id === "bb_touch")!.params as { period: number })
+      .period === 20,
+    "best-score bb params kept when adopting all displayed",
+  );
+  assert(
+    next.rules.find((r) => r.id === "rsi_reversal")!.enabled,
+    "rsi adopted from top display",
   );
 }
 

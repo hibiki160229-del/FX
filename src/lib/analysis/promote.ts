@@ -139,6 +139,21 @@ export function hydrateCandidateSelection(
 }
 
 /**
+ * 「表示中をすべて採用」— winners are the visible top-N rows (passed or already
+ * live). Same ruleId still collapses to the best score (desk has one params
+ * slot per rule).
+ */
+export function topDisplayedWinners(
+  ranked: RankedCandidate[],
+  ruleSet: SignalRuleSet,
+  limit = 12,
+): RankedCandidate[] {
+  return displayRankedCandidates(ranked, ruleSet, limit).filter(
+    (r) => r.passed || isLiveCandidate(r, ruleSet),
+  );
+}
+
+/**
  * Status packs must not wipe desk stickies the browser still holds (common
  * after hard reload when PUT and status race, or durable hydrate lags).
  * Re-apply any locally enabled rule the server disabled or param-mismatched.
