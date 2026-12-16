@@ -125,10 +125,10 @@ export type SignalRuleSet = {
 };
 
 /**
- * Live H1 desk defaults after high-WR + positive-return prune (pass13/58).
+ * Live H1 desk defaults after floor prune (FX-142 / 2026-12-16).
  * Keep only: WR≥55% AND totalReturn>0 (trades≥50, MDD≤25%).
- * BT window H1=1y (Twelve Data or Yahoo). Desk keeps: BB×2.5, FB12, RSI14 30/70 (web/IG).
- * DROPPED: RSI2, swing100, consol8, ma_cross/inside/squeeze, double_bottom/top (Pass58 n<4).
+ * BT window H1=1y (Yahoo). Desk keeps: BB×2.5, FB12.
+ * DROPPED: RSI14 (n<50 on H1 re-BT), RSI2, swing/consol/ma/inside/squeeze, double_*.
  */
 export const DEFAULT_RULE_SET: SignalRuleSet = {
   version: 1,
@@ -149,8 +149,8 @@ export const DEFAULT_RULE_SET: SignalRuleSet = {
     {
       id: "rsi_reversal",
       labelJa: "RSI反転",
-      // Web/IG textbook RSI14 30/70: H1 1y wr67.7% ret+0.54% n=31 (RSI2 was loss)
-      enabled: true,
+      // H1 Yahoo 1y re-BT 2026-12-16: RSI packs n<50 → OFF (params kept for search)
+      enabled: false,
       params: { period: 14, oversold: 30, overbought: 70 },
     },
     {
@@ -257,29 +257,29 @@ function overlayRuleSet(
 }
 
 /**
- * Per-interval packs — floors unchanged (WR≥55%, ret>0, n≥50, MDD≤25%).
- * H1 desk stays DEFAULT_RULE_SET. Short TFs run desk core where floors pass,
- * plus TF-scoped HOLD extras (consol / alt FB / squeeze) — not H1 desk replace.
- * BT: Yahoo Pass77 2026-12-06 (RSI9 fine + squeeze/swing hunt + FB near + P76 leftovers).
+ * Per-interval packs — floors (WR≥55%, ret>0, n≥50, MDD≤25%).
+ * H1 desk = DEFAULT_RULE_SET (BB + FB). Short TFs keep floor-passers only;
+ * TF-scoped HOLD (1m consol) demoted 2026-12-16 (n<50 + WR<55%).
+ * BT: Yahoo re-BT 2026-12-16 (active-floors-20261216.json).
  */
 export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
   "1h": overlayRuleSet(DEFAULT_RULE_SET, {
-    // Pass64: Formiq BB30×2.5 ret-beats gaitame BB21×2.5
+    // Pass64: Formiq BB30×2.5 — floors OK (wr73% ret+0.54% n=63)
     bb_touch: { enabled: true, params: { period: 30, mult: 2.5 } },
-    // Pass77: RSI9 25/79 score-beats RSI8 20/80 (ret also slight↑)
+    // Pass77 RSI9 25/79: n=24 < 50 → OFF
     rsi_reversal: {
-      enabled: true,
+      enabled: false,
       params: { period: 9, oversold: 25, overbought: 79 },
     },
   }),
   "60m": overlayRuleSet(DEFAULT_RULE_SET, {
     bb_touch: { enabled: true, params: { period: 30, mult: 2.5 } },
     rsi_reversal: {
-      enabled: true,
+      enabled: false,
       params: { period: 9, oversold: 25, overbought: 79 },
     },
   }),
-  // 1m: RSI7 + BB10×1.5 (Pass69 ret-beat) + consol 9/1.5 + FB13
+  // 1m: RSI7 + BB10×1.5 + FB13 (consol HOLD demoted — n=33 WR54.5%)
   "1m": overlayRuleSet(DEFAULT_RULE_SET, {
     rsi_reversal: {
       enabled: true,
@@ -288,7 +288,7 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     bb_touch: { enabled: true, params: { period: 10, mult: 1.5 } },
     false_break: { enabled: true, params: { lookback: 13 } },
     consol_break: {
-      enabled: true,
+      enabled: false,
       params: { window: 9, maxRangeAtr: 1.5, atrPeriod: 14 },
     },
     bb_squeeze_break: {
@@ -298,7 +298,7 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 5m: RSI9 26/77 (Pass77 ret-beats RSI9 25/78) + BB21×2 + FB49
+  // 5m: RSI9 26/77 + BB21×2 + FB49 — all floors OK
   "5m": overlayRuleSet(DEFAULT_RULE_SET, {
     rsi_reversal: {
       enabled: true,
@@ -314,10 +314,10 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 15m: RSI10 + BB10×1.5 (Pass69) + FB48 (Pass70 ret-beats FB55)
+  // 15m: BB10×1.5 + FB48 (RSI10 n=30 → OFF)
   "15m": overlayRuleSet(DEFAULT_RULE_SET, {
     rsi_reversal: {
-      enabled: true,
+      enabled: false,
       params: { period: 10, oversold: 30, overbought: 70 },
     },
     bb_touch: { enabled: true, params: { period: 10, mult: 1.5 } },
@@ -333,13 +333,13 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 30m: BB×2.5 + FB24 + RSI10 35/65 (Pass69 score-beats RSI14 40/60)
+  // 30m: FB24 only (RSI10 n=36 / BB20×2.5 n=38 → OFF)
   "30m": overlayRuleSet(DEFAULT_RULE_SET, {
     rsi_reversal: {
-      enabled: true,
+      enabled: false,
       params: { period: 10, oversold: 35, overbought: 65 },
     },
-    bb_touch: { enabled: true, params: { period: 20, mult: 2.5 } },
+    bb_touch: { enabled: false, params: { period: 20, mult: 2.5 } },
     false_break: { enabled: true, params: { lookback: 24 } },
     consol_break: {
       enabled: false,
@@ -355,14 +355,14 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 4h: BB22×2.5 (Pass75 ret-beats BB10×2) + RSI14 40/60 + FB LB40
+  // 4h: all demoted (n<50) — watch外だがコード整合
   "4h": overlayRuleSet(DEFAULT_RULE_SET, {
-    bb_touch: { enabled: true, params: { period: 22, mult: 2.5 } },
-    false_break: { enabled: true, params: { lookback: 40 } },
+    bb_touch: { enabled: false, params: { period: 22, mult: 2.5 } },
+    false_break: { enabled: false, params: { lookback: 40 } },
     swing_break: { enabled: false },
     inside_bar_break: { enabled: false },
     rsi_reversal: {
-      enabled: true,
+      enabled: false,
       params: { period: 14, oversold: 40, overbought: 60 },
     },
     ma_cross: { enabled: false },
@@ -371,9 +371,9 @@ export const RULE_SETS_BY_INTERVAL: Record<string, SignalRuleSet> = {
     double_bottom_break: { enabled: false },
     double_top_break: { enabled: false },
   }),
-  // 1d: 1y — BB×1 only (FB14 was loss under return floor)
+  // 1d: BB×1 n=9 → OFF
   "1d": overlayRuleSet(DEFAULT_RULE_SET, {
-    bb_touch: { enabled: true, params: { period: 20, mult: 1 } },
+    bb_touch: { enabled: false, params: { period: 20, mult: 1 } },
     false_break: { enabled: false, params: { lookback: 14 } },
     swing_break: { enabled: false },
     inside_bar_break: { enabled: false },
