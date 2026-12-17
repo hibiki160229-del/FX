@@ -108,32 +108,31 @@ function formatWhen(ms: number) {
 }
 
 /**
- * History timestamps: primary = 決済 (sticky settle / same basis as 日次カレンダー).
- * Always show 通知 too — notice day often differs from settle day, which made
- * 「カレンダーに18日があるのに履歴に18日がない」 look like missing rows.
+ * History: both エントリー時刻 (notice receivedAt / entry) and 決済時刻
+ * (sticky settle — same basis as 日次カレンダー). Chronological stack.
  */
 function HistorySettleWhen({ item }: { item: FixedPnlOverviewRow }) {
   const settleMs = fixedPnlSettleMs(item);
-  const noticeDay = tokyoDayKey(item.when);
+  const entryDay = tokyoDayKey(item.when);
   const settleDay = tokyoDayKey(settleMs);
   const crossDay =
-    Boolean(noticeDay) && Boolean(settleDay) && noticeDay !== settleDay;
+    Boolean(entryDay) && Boolean(settleDay) && entryDay !== settleDay;
 
   return (
     <span className="pnl__when-stack">
       <time
-        className="pnl__when pnl__when--settle"
-        dateTime={new Date(settleMs).toISOString()}
-        title="決済日（カレンダー日次合計の基準）"
+        className={`pnl__when pnl__when--entry${crossDay ? " is-cross-day" : ""}`}
+        dateTime={new Date(item.when).toISOString()}
+        title="エントリー時刻（シグナル受信・日次合計には使いません）"
       >
-        決済 {formatWhen(settleMs)}
+        エントリー {formatWhen(item.when)}
       </time>
       <time
-        className={`pnl__when pnl__when--notice${crossDay ? " is-cross-day" : ""}`}
-        dateTime={new Date(item.when).toISOString()}
-        title="お知らせ受信時刻（日次合計には使いません）"
+        className="pnl__when pnl__when--settle"
+        dateTime={new Date(settleMs).toISOString()}
+        title="決済時刻（カレンダー日次合計の基準）"
       >
-        通知 {formatWhen(item.when)}
+        決済 {formatWhen(settleMs)}
       </time>
     </span>
   );
@@ -446,7 +445,7 @@ export function FixedPnlPanel({
         利確圏・損切圏ヒットで円建て固定したお知らせシグナル評価です（一度固定した円は書き換えません。
         参考 {REF_LOTS} lot＝約 {yen(REF_LOTS * LOT_JPY_NOTIONAL)} 想定）。
         2026年11月30日（Asia/Tokyo）以降のシグナルのみ集計します（11/29以前は非表示）。
-        日次合計は下のカレンダー（Asia/Tokyo・決済日／日曜休場）。履歴も決済時刻順（通知時刻も併記）。お知らせ日≠決済日の行はカレンダーの日に入ります（＋
+        日次合計は下のカレンダー（Asia/Tokyo・決済日／日曜休場）。履歴は各行にエントリー時刻と決済時刻を表示（並びは決済の新しい順）。エントリー日≠決済日の行はカレンダーの決済日に入ります（＋
         で開く）。
       </p>
 

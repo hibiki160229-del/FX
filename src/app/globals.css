@@ -2149,18 +2149,18 @@ a {
   text-align: right;
 }
 
-.pnl__when--settle {
-  color: rgba(232, 240, 242, 0.72);
-  font-weight: 600;
-}
-
-.pnl__when--notice {
-  color: rgba(232, 240, 242, 0.34);
+.pnl__when--entry {
+  color: rgba(232, 240, 242, 0.42);
   font-size: 0.66rem;
 }
 
-.pnl__when--notice.is-cross-day {
-  color: rgba(232, 240, 242, 0.48);
+.pnl__when--entry.is-cross-day {
+  color: rgba(232, 240, 242, 0.52);
+}
+
+.pnl__when--settle {
+  color: rgba(232, 240, 242, 0.78);
+  font-weight: 600;
 }
 
 .pnl__row-title {
