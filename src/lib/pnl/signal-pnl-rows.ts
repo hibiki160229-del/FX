@@ -39,27 +39,41 @@ function fromRemote(
   };
 }
 
+function noticeKey(id: string): string {
+  return `sig:${id}`;
+}
+
 /**
  * Build open (non-frozen) シグナル仮損益 rows.
  *
  * Prefer local notice + mark for overlapping notice ids (live recompute).
  * Union in still-open remote rows local does not have — a partial local open
  * set used to hide a richer server book and make the panel "shrink".
+ *
+ * Sticky 固定仮損益 keys are excluded. Live mark inside TP/SL must NOT hide a
+ * row that is still in the open remote book — that caused flicker while MTM
+ * oscillated around the band before (or after) sticky freeze.
  */
 export function selectSignalPnlLiveRows(opts: {
   markOk: boolean;
   mark: number;
   notices: SignalNotice[];
   remoteSignals?: FloatingSignalRow[] | null;
+  /** Keys already sticky-frozen into 固定仮損益 (`sig:…`). */
+  fixedKeys?: ReadonlySet<string> | null;
 }): { liveRows: SignalPnlLiveRow[]; frozenCount: number; usedRemote: boolean } {
   const remote = opts.remoteSignals ?? [];
+  const fixedKeys = opts.fixedKeys ?? null;
 
   if (!opts.markOk) {
-    if (remote.length === 0) {
+    const openRemote = fixedKeys
+      ? remote.filter((r) => !fixedKeys.has(r.key))
+      : remote;
+    if (openRemote.length === 0) {
       return { liveRows: [], frozenCount: 0, usedRemote: false };
     }
     return {
-      liveRows: remote
+      liveRows: openRemote
         .map((r) => fromRemote(r, r.pnl, r.move, r.valuedAt))
         .sort((a, b) => b.when - a.when)
         .slice(0, LIVE_CAP),
@@ -75,6 +89,11 @@ export function selectSignalPnlLiveRows(opts: {
   // Scan the full feed first — capping before the freeze filter used to hide
   // open rows that sat behind older frozen notices.
   for (const n of opts.notices) {
+    const key = noticeKey(n.id);
+    if (fixedKeys?.has(key)) {
+      frozenCount += 1;
+      continue;
+    }
     const z = zoneAwarePnl(
       n.side,
       n.entryPrice,
@@ -83,12 +102,13 @@ export function selectSignalPnlLiveRows(opts: {
       n.takeProfit,
       n.stopLoss,
     );
+    // Sticky freeze is authoritative. Live band alone is only a display pin —
+    // keep the row visible until fixedKeys catches up (avoids empty flash).
     if (z.frozen) {
       frozenCount += 1;
-      continue;
     }
     byNoticeId.set(n.id, {
-      key: `${n.id}:${n.receivedAt}`,
+      key,
       side: n.side,
       labelJa: n.labelJa,
       title: n.title,
@@ -105,6 +125,7 @@ export function selectSignalPnlLiveRows(opts: {
   const localOpenCount = byNoticeId.size;
 
   for (const r of remote) {
+    if (fixedKeys?.has(r.key)) continue;
     if (byNoticeId.has(r.noticeId)) continue;
     const z = zoneAwarePnl(
       r.side,
@@ -114,8 +135,7 @@ export function selectSignalPnlLiveRows(opts: {
       r.takeProfit,
       r.stopLoss,
     );
-    // Client adopt may still hold a row the server already froze — drop it.
-    if (z.frozen) continue;
+    // Still in the open remote book → keep visible (pinned PnL if in band).
     byNoticeId.set(r.noticeId, fromRemote(r, z.pnl, z.move, z.valuedAt));
   }
 

@@ -55,7 +55,7 @@ const remote: FloatingSignalRow[] = [
   }
 }
 
-// All local notices frozen at mark → still fall back to remote (old bug gated this).
+// All local notices in TP band → still show local (pinned) + remote; no empty flash.
 {
   const frozenNotice = notice({
     id: "frozen",
@@ -65,20 +65,45 @@ const remote: FloatingSignalRow[] = [
     stopLoss: 159,
     receivedAt: 1,
   });
-  // Mark inside TP band → frozen.
+  // Mark inside TP band — keep visible until sticky fixedKeys say otherwise.
   const r = selectSignalPnlLiveRows({
     markOk: true,
     mark: 160.05,
     notices: [frozenNotice],
     remoteSignals: remote,
   });
-  if (!r.usedRemote || r.liveRows[0]?.title !== "server-open") {
+  if (r.liveRows.length < 2) {
     throw new Error(
-      `frozen local must fall back to remote, got ${JSON.stringify(r)}`,
+      `band-hit local must stay visible with remote, got ${JSON.stringify(r)}`,
     );
   }
   if (r.frozenCount < 1) {
     throw new Error(`expected frozenCount>=1, got ${r.frozenCount}`);
+  }
+}
+
+// Sticky fixedKeys drop both local and remote.
+{
+  const r = selectSignalPnlLiveRows({
+    markOk: true,
+    mark: 160.2,
+    notices: [
+      notice({
+        id: "remote",
+        side: "long",
+        entryPrice: 160,
+        takeProfit: 165,
+        stopLoss: 155,
+        receivedAt: 50,
+      }),
+    ],
+    remoteSignals: remote,
+    fixedKeys: new Set(["sig:remote"]),
+  });
+  if (r.liveRows.length !== 0) {
+    throw new Error(
+      `fixedKeys must hide sticky-frozen rows, got ${JSON.stringify(r)}`,
+    );
   }
 }
 
@@ -114,7 +139,29 @@ const remote: FloatingSignalRow[] = [
   }
 }
 
-// First-N freeze trap: older frozen + newer open beyond old slice(0,12) still shows.
+// Live mark in remote TP band must NOT blank the panel (pre-sticky flicker).
+{
+  const nearTp: FloatingSignalRow[] = [
+    {
+      ...remote[0],
+      takeProfit: 160.05,
+      stopLoss: 159,
+    },
+  ];
+  const r = selectSignalPnlLiveRows({
+    markOk: true,
+    mark: 160.05,
+    notices: [],
+    remoteSignals: nearTp,
+  });
+  if (r.liveRows.length !== 1) {
+    throw new Error(
+      `open remote in band must stay visible, got ${JSON.stringify(r)}`,
+    );
+  }
+}
+
+// First-N freeze trap: older band-hit + newer open beyond old slice(0,12) still shows.
 {
   const frozenMany = Array.from({ length: 12 }, (_, i) =>
     notice({
@@ -141,8 +188,14 @@ const remote: FloatingSignalRow[] = [
     notices: [...frozenMany, openTail],
     remoteSignals: [],
   });
-  if (r.usedRemote || !r.liveRows.some((row) => row.title === "tail-open")) {
-    throw new Error(`must find open beyond frozen head, got ${JSON.stringify(r)}`);
+  // LIVE_CAP=12 — openTail is oldest so may fall off the cap when all 12
+  // band-hit rows are kept visible. Ensure at least the newest band rows show
+  // (no empty flash) and frozenCount counts band hits.
+  if (r.liveRows.length === 0) {
+    throw new Error(`must not blank when band-hit notices exist`);
+  }
+  if (r.frozenCount < 12) {
+    throw new Error(`expected frozenCount>=12, got ${r.frozenCount}`);
   }
 }
 

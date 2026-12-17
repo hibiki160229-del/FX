@@ -10,10 +10,17 @@ function mergeByKey<T extends { key: string }>(
   prev: T[],
   incoming: T[],
   cap: number,
+  dropKeys?: ReadonlySet<string> | null,
 ): T[] {
   const map = new Map<string, T>();
-  for (const row of prev) map.set(row.key, row);
-  for (const row of incoming) map.set(row.key, row);
+  for (const row of prev) {
+    if (dropKeys?.has(row.key)) continue;
+    map.set(row.key, row);
+  }
+  for (const row of incoming) {
+    if (dropKeys?.has(row.key)) continue;
+    map.set(row.key, row);
+  }
   return [...map.values()]
     .sort((a, b) => {
       const aw = "when" in a ? Number((a as { when: number }).when) : 0;
@@ -23,6 +30,15 @@ function mergeByKey<T extends { key: string }>(
     .slice(0, cap);
 }
 
+export type AdoptFloatingOpts = {
+  /**
+   * Keys already sticky-frozen into 固定仮損益. Anti-shrink union must not
+   * keep these as open floats after a confirmed freeze (mark pullback used
+   * to resurrect them via prev-only keys).
+   */
+  fixedKeys?: ReadonlySet<string> | null;
+};
+
 /**
  * Adopt a server floating / open-MTM snapshot into desk state.
  *
@@ -30,16 +46,31 @@ function mergeByKey<T extends { key: string }>(
  * rows — cold keepalive / notice-cap rebuilds often return a usable mark
  * with a subset of signals, which made シグナル仮損益 shrink then refill.
  * Union by key (incoming wins on overlap); refresh mark from the newer
- * snapshot when both exist.
+ * snapshot when both exist. Rows in `fixedKeys` are pruned.
  */
 export function adoptFloatingPnlState(
   prev: FloatingPnlState | null,
   incoming: FloatingPnlState | null | undefined,
+  opts?: AdoptFloatingOpts,
 ): FloatingPnlState | null {
+  const dropKeys = opts?.fixedKeys ?? null;
   if (!incoming || !isUsableMark(incoming.mark)) {
-    return prev;
+    if (!prev) return prev;
+    if (!dropKeys || dropKeys.size === 0) return prev;
+    return {
+      ...prev,
+      signals: prev.signals.filter((s) => !dropKeys.has(s.key)),
+      positions: prev.positions.filter((p) => !dropKeys.has(p.key)),
+    };
   }
-  if (!prev) return incoming;
+  if (!prev) {
+    if (!dropKeys || dropKeys.size === 0) return incoming;
+    return {
+      ...incoming,
+      signals: incoming.signals.filter((s) => !dropKeys.has(s.key)),
+      positions: incoming.positions.filter((p) => !dropKeys.has(p.key)),
+    };
+  }
 
   const incomingSignals: FloatingSignalRow[] = Array.isArray(incoming.signals)
     ? incoming.signals
@@ -64,8 +95,14 @@ export function adoptFloatingPnlState(
       prevSignals,
       incomingSignals,
       FLOATING_SIGNAL_SOFT_CAP,
+      dropKeys,
     ),
-    positions: mergeByKey(prevPositions, incomingPositions, FLOATING_SIGNAL_SOFT_CAP),
+    positions: mergeByKey(
+      prevPositions,
+      incomingPositions,
+      FLOATING_SIGNAL_SOFT_CAP,
+      dropKeys,
+    ),
   };
 }
 
@@ -77,11 +114,19 @@ export function adoptServerMarkShell(
   prev: FloatingPnlState | null,
   serverMark: number,
   serverMarkAt: number,
+  opts?: AdoptFloatingOpts,
 ): FloatingPnlState {
+  const dropKeys = opts?.fixedKeys ?? null;
+  const signals = prev?.signals ?? [];
+  const positions = prev?.positions ?? [];
   return {
     mark: serverMark,
     updatedAt: serverMarkAt,
-    signals: prev?.signals ?? [],
-    positions: prev?.positions ?? [],
+    signals: dropKeys
+      ? signals.filter((s) => !dropKeys.has(s.key))
+      : signals,
+    positions: dropKeys
+      ? positions.filter((p) => !dropKeys.has(p.key))
+      : positions,
   };
 }

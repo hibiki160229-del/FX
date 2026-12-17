@@ -16,6 +16,8 @@ type Props = {
   markSource?: "live" | "server" | "bar" | "none";
   /** Last server open-MTM snapshot (fallback rows before notices hydrate). */
   remoteFloating?: FloatingPnlState | null;
+  /** Sticky 固定仮損益 keys (`sig:…`) — exclude from open float panel. */
+  fixedKeys?: ReadonlySet<string> | null;
 };
 
 function yen(n: number) {
@@ -56,6 +58,7 @@ export function SignalPnlPanel({
   notices,
   markSource = "none",
   remoteFloating = null,
+  fixedKeys = null,
 }: Props) {
   const markOk = isUsableMark(mark);
 
@@ -66,8 +69,9 @@ export function SignalPnlPanel({
         mark,
         notices,
         remoteSignals: remoteFloating?.signals ?? null,
+        fixedKeys,
       }),
-    [notices, mark, markOk, remoteFloating],
+    [notices, mark, markOk, remoteFloating, fixedKeys],
   );
 
   const displayMark =
