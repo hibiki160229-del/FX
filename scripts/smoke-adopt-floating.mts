@@ -109,4 +109,25 @@ const emptyMark: FloatingPnlState = {
   }
 }
 
+{
+  // Sticky freeze prune — anti-shrink must not resurrect fixed rows.
+  const next = adoptFloatingPnlState(rich, emptyMark, {
+    fixedKeys: new Set(["sig:a"]),
+  });
+  if (!next || next.signals.length !== 1 || next.signals[0]?.key !== "sig:c") {
+    throw new Error(
+      `fixedKeys must prune sig:a from union, got ${JSON.stringify(next?.signals)}`,
+    );
+  }
+}
+
+{
+  const next = adoptServerMarkShell(rich, 160.4, 4_000, {
+    fixedKeys: new Set(["sig:c"]),
+  });
+  if (next.signals.length !== 1 || next.signals[0]?.key !== "sig:a") {
+    throw new Error("mark shell must honor fixedKeys prune");
+  }
+}
+
 console.log("SMOKE_OK adopt-floating");

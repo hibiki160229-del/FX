@@ -305,9 +305,21 @@ export function TradingDesk({ initial }: Props) {
         await uploadLocalFixedOnce(remoteFixedRows, localFixed);
       }
       if (cancelled) return;
+      // Prefer this-tick server fixed keys so adopt can prune sticky freezes
+      // even when remoteFixed state has not re-rendered yet.
+      const fixedKeySet = new Set(
+        (Array.isArray(result.data.fixedPnl) ? result.data.fixedPnl : [])
+          .map((r) => r.key)
+          .filter((k): k is string => typeof k === "string" && k.length > 0),
+      );
+      for (const r of loadFixedPnlLocal()) {
+        if (typeof r.key === "string" && r.key.length > 0) fixedKeySet.add(r.key);
+      }
       if (result.data.floatingPnl) {
         setRemoteFloating((prev) =>
-          adoptFloatingPnlState(prev, result.data.floatingPnl),
+          adoptFloatingPnlState(prev, result.data.floatingPnl, {
+            fixedKeys: fixedKeySet,
+          }),
         );
       } else if (
         result.data.serverMark != null &&
@@ -318,7 +330,12 @@ export function TradingDesk({ initial }: Props) {
             prev,
             result.data.serverMark as number,
             result.data.serverMarkAt ?? Date.now(),
+            { fixedKeys: fixedKeySet },
           ),
+        );
+      } else if (fixedKeySet.size > 0) {
+        setRemoteFloating((prev) =>
+          adoptFloatingPnlState(prev, prev, { fixedKeys: fixedKeySet }),
         );
       }
     };
@@ -500,6 +517,14 @@ export function TradingDesk({ initial }: Props) {
     [notices],
   );
   const noticeUnread = unreadCount(feedNotices);
+  /** Sticky 固定 keys — keep シグナル仮損益 from resurrecting frozen rows. */
+  const signalFixedKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const r of remoteFixed) {
+      if (typeof r.key === "string" && r.key.length > 0) keys.add(r.key);
+    }
+    return keys;
+  }, [remoteFixed]);
 
   const refresh = useCallback(async (opts?: { silent?: boolean }) => {
     if (inFlight.current) return;
@@ -766,6 +791,7 @@ export function TradingDesk({ initial }: Props) {
           notices={feedNotices}
           markSource={markSource}
           remoteFloating={remoteFloating}
+          fixedKeys={signalFixedKeys}
         />
 
         <FixedPnlPanel

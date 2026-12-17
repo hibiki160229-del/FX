@@ -186,6 +186,11 @@ export async function manageOpenPaper(
     if (!isOnOrAfterNoticeCutoff(n.receivedAt)) continue;
     // Pre-wipe notices must not float then vanish on TP/SL — same gate as 固定仮損益.
     if (n.receivedAt < wipeEpoch) continue;
+    const key = `sig:${n.id}`;
+    // Sticky freeze: once in 固定仮損益, never re-open as シグナル仮損益 when
+    // mark pulls back out of the TP/SL band (that resurrect made the panel
+    // flicker 出てくる/消える on every MTM tick around the level).
+    if (existingKeys.has(key)) continue;
     const z = zoneAwarePnl(
       n.side,
       n.entryPrice,
