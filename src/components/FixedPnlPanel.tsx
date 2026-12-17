@@ -10,13 +10,16 @@ import { LOT_JPY_NOTIONAL } from "@/lib/paper/broker";
 import { isUsableMark, zoneAwarePnl, type LevelZone } from "@/lib/paper/pnl";
 import {
   fixedOverviewConsistent,
+  fixedPnlSettleMs,
   groupFixedPnlByTokyoDay,
   isTokyoFxClosedDay,
   parseTokyoDayKey,
   summarizeFixedPnl,
+  tokyoDayKey,
   tokyoTodayKey,
   tokyoWeekday,
   type FixedPnlDailyTotal,
+  type FixedPnlOverviewRow,
 } from "@/lib/pnl/fixed-overview";
 import {
   loadFixedPnlLocal,
@@ -102,6 +105,41 @@ function formatWhen(ms: number) {
   } catch {
     return new Date(ms).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" });
   }
+}
+
+/**
+ * History timestamps: primary = 決済 (sticky settle / calendar day),
+ * secondary = 通知 when notice receivedAt falls on a different Tokyo day.
+ * Stops eye-balling 履歴 vs 日次カレンダー from mixing notice-time with settle-day.
+ */
+function HistorySettleWhen({ item }: { item: FixedPnlOverviewRow }) {
+  const settleMs = fixedPnlSettleMs(item);
+  const settleLabel = formatWhen(settleMs);
+  const noticeDay = tokyoDayKey(item.when);
+  const settleDay = tokyoDayKey(settleMs);
+  const crossDay =
+    Boolean(noticeDay) && Boolean(settleDay) && noticeDay !== settleDay;
+
+  return (
+    <span className="pnl__when-stack">
+      <time
+        className="pnl__when pnl__when--settle"
+        dateTime={new Date(settleMs).toISOString()}
+        title="決済日（カレンダー日次合計の基準）"
+      >
+        決済 {settleLabel}
+      </time>
+      {crossDay ? (
+        <time
+          className="pnl__when pnl__when--notice"
+          dateTime={new Date(item.when).toISOString()}
+          title="お知らせ受信時刻（日次合計には使いません）"
+        >
+          通知 {formatWhen(item.when)}
+        </time>
+      ) : null}
+    </span>
+  );
 }
 
 function zoneLabel(zone: LevelZone) {
@@ -411,7 +449,8 @@ export function FixedPnlPanel({
         利確圏・損切圏ヒットで円建て固定したお知らせシグナル評価です（一度固定した円は書き換えません。
         参考 {REF_LOTS} lot＝約 {yen(REF_LOTS * LOT_JPY_NOTIONAL)} 想定）。
         2026年11月30日（Asia/Tokyo）以降のシグナルのみ集計します（11/29以前は非表示）。
-        日次合計は下のカレンダー（Asia/Tokyo・決済日／日曜休場）、履歴は ＋ で開きます。
+        日次合計は下のカレンダー（Asia/Tokyo・決済日／日曜休場）。履歴は決済時刻を表示し、通知日と違うときだけ通知も併記（＋
+        で開く）。
       </p>
 
       <div className="pnl__fixed-summary" role="group" aria-label="固定仮損益サマリー">
@@ -549,75 +588,59 @@ export function FixedPnlPanel({
             </p>
           ) : (
             <ul className="pnl__fixed-list">
-              {fixedOverview.profits.length > 0 ? (
-                <li className="pnl__fixed-group">
-                  <h3 className="pnl__fixed-group-title is-up">利益</h3>
-                  <ul className="pnl__list">
-                    {fixedOverview.profits.map((item) => (
-                      <li key={item.key} className="pnl__row pnl__row--frozen">
-                        <div className="pnl__row-top">
-                          <span className="pnl__side pnl__side--neutral">
-                            シグナル · {zoneLabel(item.zone)}
-                          </span>
-                          <time className="pnl__when">
-                            {formatWhen(item.when)}
-                          </time>
-                        </div>
-                        <p className="pnl__row-title">{item.title}</p>
-                        <p className="pnl__amount is-up pnl__amount--frozen">
-                          固定仮損益 {yen(item.pnl)}
-                        </p>
-                      </li>
-                    ))}
-                  </ul>
-                </li>
-              ) : null}
-              {fixedOverview.losses.length > 0 ? (
-                <li className="pnl__fixed-group">
-                  <h3 className="pnl__fixed-group-title is-down">損失</h3>
-                  <ul className="pnl__list">
-                    {fixedOverview.losses.map((item) => (
-                      <li key={item.key} className="pnl__row pnl__row--frozen">
-                        <div className="pnl__row-top">
-                          <span className="pnl__side pnl__side--neutral">
-                            シグナル · {zoneLabel(item.zone)}
-                          </span>
-                          <time className="pnl__when">
-                            {formatWhen(item.when)}
-                          </time>
-                        </div>
-                        <p className="pnl__row-title">{item.title}</p>
-                        <p className="pnl__amount is-down pnl__amount--frozen">
-                          固定仮損益 {yen(item.pnl)}
-                        </p>
-                      </li>
-                    ))}
-                  </ul>
-                </li>
-              ) : null}
-              {fixedOverview.flat.length > 0 ? (
-                <li className="pnl__fixed-group">
-                  <h3 className="pnl__fixed-group-title">損益ゼロ</h3>
-                  <ul className="pnl__list">
-                    {fixedOverview.flat.map((item) => (
-                      <li key={item.key} className="pnl__row pnl__row--frozen">
-                        <div className="pnl__row-top">
-                          <span className="pnl__side pnl__side--neutral">
-                            シグナル · {zoneLabel(item.zone)}
-                          </span>
-                          <time className="pnl__when">
-                            {formatWhen(item.when)}
-                          </time>
-                        </div>
-                        <p className="pnl__row-title">{item.title}</p>
-                        <p className="pnl__amount pnl__amount--frozen">
-                          固定仮損益 {yen(item.pnl)}
-                        </p>
-                      </li>
-                    ))}
-                  </ul>
-                </li>
-              ) : null}
+              {(
+                [
+                  {
+                    key: "profits",
+                    title: "利益",
+                    titleClass: "is-up",
+                    amountClass: "is-up",
+                    rows: fixedOverview.profits,
+                  },
+                  {
+                    key: "losses",
+                    title: "損失",
+                    titleClass: "is-down",
+                    amountClass: "is-down",
+                    rows: fixedOverview.losses,
+                  },
+                  {
+                    key: "flat",
+                    title: "損益ゼロ",
+                    titleClass: "",
+                    amountClass: "",
+                    rows: fixedOverview.flat,
+                  },
+                ] as const
+              ).map((group) =>
+                group.rows.length > 0 ? (
+                  <li key={group.key} className="pnl__fixed-group">
+                    <h3
+                      className={`pnl__fixed-group-title${group.titleClass ? ` ${group.titleClass}` : ""}`}
+                    >
+                      {group.title}
+                    </h3>
+                    <ul className="pnl__list">
+                      {group.rows.map((item) => (
+                        <li key={item.key} className="pnl__row pnl__row--frozen">
+                          <div className="pnl__row-top">
+                            <span className="pnl__side pnl__side--neutral">
+                              シグナル · {zoneLabel(item.zone)}
+                            </span>
+                            <HistorySettleWhen item={item} />
+                          </div>
+                          <p className="pnl__row-title">{item.title}</p>
+                          <p
+                            className={`pnl__amount${group.amountClass ? ` ${group.amountClass}` : ""} pnl__amount--frozen`}
+                          >
+                            固定仮損益 {yen(item.pnl)}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  </li>
+                ) : null,
+              )}
             </ul>
           )}
         </div>
