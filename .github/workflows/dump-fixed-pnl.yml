@@ -1,0 +1,149 @@
+# Read-only dump of live 固定仮損益 day totals (no wipe, no upsert).
+# Uses private-app gate + prints Asia/Tokyo calendar aggregates only.
+name: dump-fixed-pnl
+
+on:
+  workflow_dispatch:
+
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: GET /api/pnl/fixed and summarize Dec 18 JST
+        env:
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          APP_URL: https://enmyaku.apps.grok.bot
+          TARGET_DAY: "2026-12-18"
+        run: |
+          set -euo pipefail
+          GATE="$(printf '%s' "${CURSOR_API_KEY:-}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          if [ -z "${GATE}" ]; then
+            echo "::error::CURSOR_API_KEY missing — cannot open private app gate"
+            exit 1
+          fi
+
+          code="$(
+            curl -sS -o /tmp/fixed.json -w "%{http_code}" \
+              -H "Accept: application/json" \
+              -H "x-cursor-app-token: ${GATE}" \
+              "${APP_URL}/api/pnl/fixed"
+          )"
+          echo "HTTP ${code}"
+          if [ "${code}" != "200" ]; then
+            echo "::error::GET /api/pnl/fixed failed HTTP ${code}"
+            head -c 400 /tmp/fixed.json || true
+            exit 1
+          fi
+          if grep -qiE '<!doctype|sign_in_required|<html' /tmp/fixed.json; then
+            echo "::error::Got HTML/sign-in — gate token did not open the app"
+            exit 1
+          fi
+
+          python3 - <<'PY'
+          import json, os
+          from datetime import datetime, timezone, timedelta
+          from collections import defaultdict
+
+          JST = timezone(timedelta(hours=9))
+          target = os.environ["TARGET_DAY"]
+          raw = json.load(open("/tmp/fixed.json"))
+          items = raw.get("items") or []
+          wipe = raw.get("wipeEpoch")
+          as_of = raw.get("asOf")
+
+          def tokyo_day(ms):
+              if not isinstance(ms, (int, float)) or ms <= 0:
+                  return ""
+              return datetime.fromtimestamp(ms / 1000, tz=JST).strftime("%Y-%m-%d")
+
+          def is_sun(day):
+              y, m, d = map(int, day.split("-"))
+              # noon JST = 03:00 UTC
+              return datetime(y, m, d, 3, 0, tzinfo=timezone.utc).weekday() == 6  # Mon=0…Sun=6
+
+          # Sticky settle day = updatedAt (fallback when)
+          by_settle = defaultdict(lambda: {"count": 0, "net": 0, "profitSum": 0, "lossSum": 0, "rows": []})
+          by_when = defaultdict(lambda: {"count": 0, "net": 0, "profitSum": 0, "lossSum": 0, "rows": []})
+
+          notice_side = []
+          for r in items:
+              key = r.get("key") or ""
+              kind = r.get("kind")
+              if key.startswith("__meta:") or key.startswith("pos:") or kind == "position":
+                  continue
+              pnl = int(round(r.get("pnl") or 0))
+              if pnl == 0:
+                  pnl = 0
+              when = r.get("when")
+              updated = r.get("updatedAt")
+              settle_ms = updated if isinstance(updated, (int, float)) and updated > 0 else when
+              settle_day = tokyo_day(settle_ms)
+              when_day = tokyo_day(when)
+              notice_side.append(r)
+
+              for bucket, day in ((by_settle, settle_day), (by_when, when_day)):
+                  if not day or is_sun(day):
+                      continue
+                  b = bucket[day]
+                  b["count"] += 1
+                  if pnl > 0:
+                      b["profitSum"] += pnl
+                  elif pnl < 0:
+                      b["lossSum"] += pnl
+                  b["net"] = b["profitSum"] + b["lossSum"]
+                  if day == target:
+                      b["rows"].append({
+                          "key": key[:48],
+                          "pnl": pnl,
+                          "zone": r.get("zone"),
+                          "when_day": when_day,
+                          "settle_day": settle_day,
+                          "when_jst": datetime.fromtimestamp(when/1000, tz=JST).isoformat(timespec="minutes") if isinstance(when,(int,float)) else None,
+                          "settle_jst": datetime.fromtimestamp(settle_ms/1000, tz=JST).isoformat(timespec="minutes") if isinstance(settle_ms,(int,float)) else None,
+                          "title": (r.get("title") or "")[:80],
+                      })
+
+          profits = [r for r in notice_side if (r.get("pnl") or 0) > 0]
+          losses = [r for r in notice_side if (r.get("pnl") or 0) < 0]
+          flat = [r for r in notice_side if int(round(r.get("pnl") or 0)) == 0]
+          profit_sum = sum(int(round(r.get("pnl") or 0)) for r in profits)
+          loss_sum = sum(int(round(r.get("pnl") or 0)) for r in losses)
+
+          print("DUMP_OK")
+          print(f"asOf_jst={datetime.fromtimestamp(as_of/1000, tz=JST).isoformat(timespec='seconds') if isinstance(as_of,(int,float)) else as_of}")
+          print(f"wipeEpoch={wipe}")
+          print(f"items={len(notice_side)} profits={len(profits)}({profit_sum}) losses={len(losses)}({loss_sum}) flat={len(flat)} total={profit_sum+loss_sum}")
+          print(f"invariant_counts_ok={len(profits)+len(losses)+len(flat)==len(notice_side)}")
+
+          def fmt(day, b):
+              return f"{day}: count={b['count']} net={b['net']} profitSum={b['profitSum']} lossSum={b['lossSum']}"
+
+          print("--- settle-day calendar (sticky updatedAt) ---")
+          for day in sorted(by_settle):
+              print(fmt(day, by_settle[day]))
+          print("--- notice-when calendar (history timestamps) ---")
+          for day in sorted(by_when):
+              print(fmt(day, by_when[day]))
+
+          s = by_settle.get(target) or {"count": 0, "net": 0, "profitSum": 0, "lossSum": 0, "rows": []}
+          w = by_when.get(target) or {"count": 0, "net": 0, "profitSum": 0, "lossSum": 0, "rows": []}
+          print(f"--- TARGET {target} ---")
+          print(f"SETTLE {fmt(target, s)}")
+          print(f"WHEN   {fmt(target, w)}")
+          print(f"MISMATCH_settle_vs_when={s['count']!=w['count'] or s['net']!=w['net']}")
+          print(f"settle_rows={len(s['rows'])}")
+          for row in s["rows"]:
+              cross = "CROSS_DAY" if row["when_day"] != row["settle_day"] else "SAME_DAY"
+              print(f"  {cross} pnl={row['pnl']} zone={row['zone']} when={row['when_jst']} settle={row['settle_jst']} key={row['key']} title={row['title']}")
+          # Rows that history would attribute to target by when, but settle elsewhere
+          when_only = [r for r in (w.get("rows") or []) if r["settle_day"] != target]
+          # Rebuild when-only from by_when rows - we only stored target rows in rows arrays
+          print(f"when_day_rows_on_target={len(w['rows'])}")
+          for row in w["rows"]:
+              if row["settle_day"] != target:
+                  print(f"  WHEN_ONLY pnl={row['pnl']} when={row['when_jst']} settle={row['settle_jst']} key={row['key']}")
+          # Lot sanity: |pnl| should typically be modest vs 30k notional (not 100k-scale leftovers)
+          big = [r for r in notice_side if abs(int(round(r.get("pnl") or 0))) >= 100_000]
+          print(f"suspected_100k_scale_rows={len(big)}")
+          PY
