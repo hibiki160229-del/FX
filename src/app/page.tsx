@@ -1,3 +1,4 @@
+import { DesktopTaskbar } from "@/components/DesktopTaskbar";
 import { HeroChartBackground } from "@/components/HeroChartBackground";
 import { TradingDesk } from "@/components/TradingDesk";
 import { fetchUsdJpyOhlcv } from "@/lib/data/fetch-ohlcv";
@@ -19,7 +20,7 @@ export default async function Home() {
 
   return (
     <main className="page">
-      <section className="hero" aria-label="マネーゲーム">
+      <section id="top" className="hero" aria-label="マネーゲーム">
         {/* Live chart plane — larger/brighter, moves under the mask */}
         <HeroChartBackground bars={heroInitial.bars} />
         <div className="hero__atmosphere" aria-hidden />
@@ -65,6 +66,8 @@ export default async function Home() {
           Yahoo 準リアルタイム、足は Twelve Data（キー時）／Yahoo。
         </p>
       </footer>
+
+      <DesktopTaskbar />
     </main>
   );
 }
