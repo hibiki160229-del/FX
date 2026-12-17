@@ -2141,6 +2141,28 @@ a {
   color: rgba(232, 240, 242, 0.42);
 }
 
+.pnl__when-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.12rem;
+  text-align: right;
+}
+
+.pnl__when--entry {
+  color: rgba(232, 240, 242, 0.42);
+  font-size: 0.66rem;
+}
+
+.pnl__when--entry.is-cross-day {
+  color: rgba(232, 240, 242, 0.52);
+}
+
+.pnl__when--settle {
+  color: rgba(232, 240, 242, 0.78);
+  font-weight: 600;
+}
+
 .pnl__row-title {
   margin: 0 0 0.25rem;
   font-size: 0.86rem;

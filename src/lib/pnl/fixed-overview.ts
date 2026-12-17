@@ -74,7 +74,11 @@ export function summarizeFixedPnl(
     });
   }
 
-  const items = [...map.values()].sort((a, b) => b.when - a.when);
+  // Newest settle first — history must track calendar settle-day, not notice when.
+  const items = [...map.values()].sort(
+    (a, b) =>
+      fixedPnlSettleMs(b) - fixedPnlSettleMs(a) || b.when - a.when,
+  );
   const profits = items.filter((i) => i.pnl > 0);
   const losses = items.filter((i) => i.pnl < 0);
   const flat = items.filter((i) => i.pnl === 0);

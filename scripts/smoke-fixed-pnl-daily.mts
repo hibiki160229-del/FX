@@ -9,6 +9,7 @@ import {
   groupFixedPnlByTokyoDay,
   isTokyoFxClosedDay,
   isTokyoWeekendDay,
+  summarizeFixedPnl,
   tokyoDayKey,
 } from "../src/lib/pnl/fixed-overview.ts";
 
@@ -139,6 +140,52 @@ const cross = {
 };
 if (fixedPnlSettleMs(cross) !== settleTue) {
   throw new Error("fixedPnlSettleMs must prefer settledAt over when");
+}
+// User complaint: calendar day has nets but history (notice when) shows none
+// on that day — cross-day row settles Tue / notice Mon.
+{
+  const rows = [
+    {
+      key: "sig:cross-day",
+      title: "notice Mon, settle Tue",
+      when: noticeMon,
+      settledAt: settleTue,
+      zone: "tp" as const,
+      pnl: 1_100,
+      kind: "signal" as const,
+    },
+    {
+      key: "sig:d3",
+      title: "c",
+      when: jstMidnightish,
+      settledAt: jstMidnightish,
+      zone: "tp" as const,
+      pnl: 500,
+      kind: "signal" as const,
+    },
+  ];
+  const byWhen = rows.filter((r) => tokyoDayKey(r.when) === "2026-12-01");
+  const bySettle = rows.filter(
+    (r) => tokyoDayKey(fixedPnlSettleMs(r)) === "2026-12-01",
+  );
+  if (byWhen.some((r) => r.key === "sig:cross-day")) {
+    throw new Error("cross-day must not appear under notice-when 12/01");
+  }
+  if (byWhen.length !== 1 || byWhen[0]?.key !== "sig:d3") {
+    throw new Error(`when-day 12/01 expected only d3, got ${JSON.stringify(byWhen)}`);
+  }
+  if (bySettle.length !== 2) {
+    throw new Error(
+      `settle-day 12/01 expected 2 rows (cross+d3), got ${bySettle.length}`,
+    );
+  }
+  const overview = summarizeFixedPnl(rows);
+  // Newest settle first — cross (10:15) before midnight (00:30).
+  if (overview.items[0]?.key !== "sig:cross-day") {
+    throw new Error(
+      `history must sort by settle desc, got ${overview.items.map((i) => i.key)}`,
+    );
+  }
 }
 if (
   fixedPnlSettleMs({
