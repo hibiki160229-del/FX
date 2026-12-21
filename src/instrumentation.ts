@@ -9,9 +9,12 @@ export async function register() {
     const { startAnalysisScheduler } = await import("@/lib/analysis/scheduler");
     const { getVapidKeys } = await import("@/lib/push/vapid");
     const { startSignalWatcher } = await import("@/lib/push/signal-watcher");
+    const { startKeepWarm } = await import("@/lib/push/keep-warm");
     // Warm durable VAPID row before push routes / watcher fire
     await getVapidKeys().catch(() => {});
     startAnalysisScheduler();
     startSignalWatcher();
+    // Local HTTP every 20s so an idle host does not sleep and stop the watchers.
+    startKeepWarm();
   }
 }
