@@ -16,14 +16,15 @@
 # - Observed on this repo with plain `*/5`: median gap ~60 min (not 5).
 # - Schedules only fire from the default branch; public repos disable
 #   scheduled workflows after 60 days of no repo activity.
-# - Job wall-clock max is 6 hours; we stay under ~55 min per wake.
+# - Job wall-clock max is 6 hours.
 #
 # Mitigation used here:
 # 1) Offset cron minutes away from :00 (high-load pileup).
 # 2) concurrency cancel-in-progress so a fresh wake replaces a stale bridge.
-# 3) Inside each wake, keep densifying (~30s mtm + periodic full scans)
-#    for up to ~55 minutes so closed-app PnL/notices stay hot even when
-#    GitHub only delivers ~hourly schedule events.
+# 3) Inside each scheduled wake, keep densifying (~30s mtm + periodic full
+#    scans) for up to ~5.5 hours. In-process keep-warm cannot run while the
+#    host is asleep, and GitHub often delivers the next schedule hours later.
+#    A short bridge leaves notices and PnL stopped between wakes.
 name: keepalive
 
 on:
@@ -34,7 +35,7 @@ on:
   workflow_dispatch:
     inputs:
       bridge_rounds:
-        description: "Full-scan rounds before exit (each ~5 min). Default 11 ≈ 55 min."
+        description: "Full-scan rounds before exit (each ~5 min). Manual default 11 ≈ 55 min. Schedule uses 66 ≈ 5.5 h."
         required: false
         default: "11"
       dump_fixed_only:
@@ -51,14 +52,14 @@ jobs:
     runs-on: ubuntu-latest
     # Cover a typical ~hourly schedule gap; cancel-in-progress shortens this
     # when GitHub actually delivers the next 5-minute wake.
-    timeout-minutes: 65
+    timeout-minutes: 350
     steps:
       - name: Keepalive bridge (full scan + densify)
         env:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
           ENMYAKU_KEEPALIVE_TOKEN: ${{ secrets.ENMYAKU_KEEPALIVE_TOKEN }}
           APP_URL: https://enmyaku.apps.grok.bot
-          BRIDGE_ROUNDS: ${{ github.event.inputs.bridge_rounds || '11' }}
+          BRIDGE_ROUNDS: ${{ github.event_name == 'workflow_dispatch' && (inputs.bridge_rounds || '11') || '66' }}
           DUMP_FIXED_ONLY: ${{ github.event.inputs.dump_fixed_only || 'false' }}
           TARGET_DAY: "2026-12-18"
         run: |
@@ -260,10 +261,11 @@ jobs:
 
           rounds="${BRIDGE_ROUNDS}"
           case "${rounds}" in
-            ''|*[!0-9]*) rounds=11 ;;
+            ''|*[!0-9]*) rounds=66 ;;
           esac
+          # Schedule sets BRIDGE_ROUNDS=66. Manual dispatch keeps its input.
           if [ "${rounds}" -lt 1 ]; then rounds=1; fi
-          if [ "${rounds}" -gt 12 ]; then rounds=12; fi
+          if [ "${rounds}" -gt 72 ]; then rounds=72; fi
           echo "bridge_rounds=${rounds} (≈$((rounds * 5)) min wall if not cancelled)"
 
           full_ok=0

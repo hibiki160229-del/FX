@@ -416,7 +416,10 @@ export async function tickSignalWatch(): Promise<SignalTickResult> {
 
 export function startSignalWatcher() {
   const s = state();
-  if (s.started) return;
+  // Re-arm if a host pause dropped the timers but left the started flag set.
+  if (s.started && s.timer && s.mtmTimer) return;
+  if (s.timer) clearInterval(s.timer);
+  if (s.mtmTimer) clearInterval(s.mtmTimer);
   s.started = true;
 
   // First tick shortly after boot (avoid competing with analysis cold start)
