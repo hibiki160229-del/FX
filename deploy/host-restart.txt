@@ -1,0 +1,4 @@
+enmyaku host restart marker
+2026-12-21 14:08 JST
+Purpose: change the published file set so Grok Build republishes and restarts the hosted process.
+This file is not imported by the app. Trading logic, PnL storage, and AUTO_TRADE_HARD_OFF are unchanged.
