@@ -20,12 +20,18 @@
 #
 # Mitigation used here:
 # 1) Offset cron minutes away from :00 (high-load pileup).
-# 2) concurrency cancel-in-progress so a fresh wake replaces a stale bridge.
+# 2) concurrency queues a fresh wake until the current ~55 min bridge ends,
+#    so a chained follow-up is not cancelled mid-start.
 # 3) Inside each wake, keep densifying (~30s mtm + periodic full scans)
 #    for up to ~55 minutes so closed-app PnL/notices stay hot even when
 #    GitHub only delivers ~hourly schedule events.
 # 4) If the first full tick gets HTTP 502/503/504 or no response, retry
 #    the cold host instead of exiting. Later ticks stay single-shot.
+# 5) After a successful bridge, dispatch the next ~55 min bridge on main.
+#    Last week stayed hot when the next schedule arrived near the end of a
+#    bridge. GitHub now often delivers hours later, and the idle host stops
+#    the in-process watcher. Chaining keeps last week's bridge length
+#    without waiting for that delayed schedule or a manual run.
 name: keepalive
 
 on:
@@ -46,13 +52,18 @@ on:
 
 concurrency:
   group: enmyaku-keepalive
-  cancel-in-progress: true
+  # Queue the next wake. cancel-in-progress would abort a just-dispatched
+  # follow-up, or abort this run when the follow-up starts.
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+  contents: read
 
 jobs:
   tick:
     runs-on: ubuntu-latest
-    # Cover a typical ~hourly schedule gap; cancel-in-progress shortens this
-    # when GitHub actually delivers the next 5-minute wake.
+    # Cover the ~55 min bridge plus the first-tick cold-host retries.
     timeout-minutes: 65
     steps:
       - name: Keepalive bridge (full scan + densify)
@@ -340,3 +351,28 @@ jobs:
             echo "::error::No successful mtmOnly tick — floating/fixed PnL may stall while idle."
             exit 1
           fi
+
+      - name: Start the next ~55 min bridge
+        if: success() && github.event.inputs.dump_fixed_only != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # workflow_dispatch from GITHUB_TOKEN does start a new run.
+          # Queueing keeps this finishing job from being cancelled.
+          code="$(
+            curl -sS -o /tmp/chain.json -w "%{http_code}" \
+              -X POST \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/keepalive.yml/dispatches" \
+              -d '{"ref":"main","inputs":{"bridge_rounds":"11","dump_fixed_only":"false"}}'
+          )"
+          echo "chain dispatch HTTP ${code}"
+          if [ "${code}" != "204" ]; then
+            echo "::error::Could not start the next keepalive bridge (HTTP ${code}). Closed-app updates stop when this bridge ends."
+            cat /tmp/chain.json || true
+            exit 1
+          fi
+          echo "queued next keepalive bridge on main"
