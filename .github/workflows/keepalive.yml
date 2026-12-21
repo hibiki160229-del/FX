@@ -16,15 +16,14 @@
 # - Observed on this repo with plain `*/5`: median gap ~60 min (not 5).
 # - Schedules only fire from the default branch; public repos disable
 #   scheduled workflows after 60 days of no repo activity.
-# - Job wall-clock max is 6 hours.
+# - Job wall-clock max is 6 hours; we stay under ~55 min per wake.
 #
 # Mitigation used here:
 # 1) Offset cron minutes away from :00 (high-load pileup).
 # 2) concurrency cancel-in-progress so a fresh wake replaces a stale bridge.
-# 3) Inside each scheduled wake, keep densifying (~30s mtm + periodic full
-#    scans) for up to ~5.5 hours. In-process keep-warm cannot run while the
-#    host is asleep, and GitHub often delivers the next schedule hours later.
-#    A short bridge leaves notices and PnL stopped between wakes.
+# 3) Inside each wake, keep densifying (~30s mtm + periodic full scans)
+#    for up to ~55 minutes so closed-app PnL/notices stay hot even when
+#    GitHub only delivers ~hourly schedule events.
 name: keepalive
 
 on:
@@ -35,7 +34,7 @@ on:
   workflow_dispatch:
     inputs:
       bridge_rounds:
-        description: "Full-scan rounds before exit (each ~5 min). Manual default 11 ≈ 55 min. Schedule uses 66 ≈ 5.5 h."
+        description: "Full-scan rounds before exit (each ~5 min). Default 11 ≈ 55 min."
         required: false
         default: "11"
       dump_fixed_only:
@@ -52,14 +51,14 @@ jobs:
     runs-on: ubuntu-latest
     # Cover a typical ~hourly schedule gap; cancel-in-progress shortens this
     # when GitHub actually delivers the next 5-minute wake.
-    timeout-minutes: 350
+    timeout-minutes: 58
     steps:
       - name: Keepalive bridge (full scan + densify)
         env:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
           ENMYAKU_KEEPALIVE_TOKEN: ${{ secrets.ENMYAKU_KEEPALIVE_TOKEN }}
           APP_URL: https://enmyaku.apps.grok.bot
-          BRIDGE_ROUNDS: ${{ github.event_name == 'workflow_dispatch' && (inputs.bridge_rounds || '11') || '66' }}
+          BRIDGE_ROUNDS: ${{ github.event.inputs.bridge_rounds || '11' }}
           DUMP_FIXED_ONLY: ${{ github.event.inputs.dump_fixed_only || 'false' }}
           TARGET_DAY: "2026-12-18"
         run: |
@@ -221,28 +220,6 @@ jobs:
             curl "${curl_args[@]}" -d "${body}" "${APP_URL}${path}" || echo "000"
           }
 
-          # Cold host often answers the first wake with HTTP 502
-          # "The app didn't respond". Retry before treating the wake as failed.
-          post_json_resilient() {
-            local path="$1" body="$2" out="$3" maxtime="$4"
-            local code="000"
-            local attempt
-            for attempt in 1 2 3 4 5 6; do
-              code=$(post_json "${path}" "${body}" "${out}" "${maxtime}")
-              case "${code}" in
-                502|503|504|000)
-                  echo "${path} attempt ${attempt} HTTP ${code}; retrying cold host" >&2
-                  sleep $((attempt * 15))
-                  ;;
-                *)
-                  printf '%s' "${code}"
-                  return 0
-                  ;;
-              esac
-            done
-            printf '%s' "${code}"
-          }
-
           require_ok_json() {
             # $1 = code, $2 = file, $3 = label
             local code="$1" file="$2" label="$3"
@@ -261,11 +238,10 @@ jobs:
 
           rounds="${BRIDGE_ROUNDS}"
           case "${rounds}" in
-            ''|*[!0-9]*) rounds=66 ;;
+            ''|*[!0-9]*) rounds=11 ;;
           esac
-          # Schedule sets BRIDGE_ROUNDS=66. Manual dispatch keeps its input.
           if [ "${rounds}" -lt 1 ]; then rounds=1; fi
-          if [ "${rounds}" -gt 72 ]; then rounds=72; fi
+          if [ "${rounds}" -gt 12 ]; then rounds=12; fi
           echo "bridge_rounds=${rounds} (≈$((rounds * 5)) min wall if not cancelled)"
 
           full_ok=0
@@ -277,13 +253,7 @@ jobs:
             echo "::group::Round ${round}/${rounds} — full scan + densify"
 
             # --- Full signals scan (notices + floating/fixed PnL) ---
-            # Retry only the first wake. Later calls run against a host that
-            # already answered, and retrying every 30s MTM could exhaust the job.
-            if [ "${round}" -eq 1 ]; then
-              code=$(post_json_resilient "/api/signals/tick" '{}' /tmp/tick.json 90)
-            else
-              code=$(post_json "/api/signals/tick" '{}' /tmp/tick.json 90)
-            fi
+            code=$(post_json "/api/signals/tick" '{}' /tmp/tick.json 90)
             require_ok_json "${code}" /tmp/tick.json "signals/tick round ${round}"
             if ! grep -q '"ok"[[:space:]]*:[[:space:]]*true' /tmp/tick.json; then
               echo "::error::Tick JSON missing ok:true — watcher did not complete (round ${round})."
