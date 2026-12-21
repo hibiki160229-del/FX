@@ -118,7 +118,7 @@ npm run dev
 
 ## 休止防止（無料・GitHub Actions）
 
-Cursor アプリはアイドルで休止しうるため、GitHub Actions（`.github/workflows/keepalive.yml`）が **5分ごと（分オフセット付き cron）**に起こし、各 wake の中で最大約55分ブリッジします。
+Cursor アプリはアイドルで休止しうるため、GitHub Actions（`.github/workflows/keepalive.yml`）が **5分ごと（分オフセット付き cron）**に起こし、各 wake の中で最大約55分ブリッジします。最初のフル tick が HTTP 502/503/504、または応答なしのときは、コールド起動として数回やり直します。
 
 - `POST /api/signals/tick` — シグナル監視＋固定/浮動仮損益＋プッシュ（約5分ごとに再実行）
 - `POST /api/analysis/tick` — 常時分析の keepalive
