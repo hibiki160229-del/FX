@@ -51,7 +51,7 @@ jobs:
     runs-on: ubuntu-latest
     # Cover a typical ~hourly schedule gap; cancel-in-progress shortens this
     # when GitHub actually delivers the next 5-minute wake.
-    timeout-minutes: 58
+    timeout-minutes: 65
     steps:
       - name: Keepalive bridge (full scan + densify)
         env:
@@ -220,6 +220,28 @@ jobs:
             curl "${curl_args[@]}" -d "${body}" "${APP_URL}${path}" || echo "000"
           }
 
+          # Cold host often answers the first wake with HTTP 502
+          # "The app didn't respond". Retry before treating the wake as failed.
+          post_json_resilient() {
+            local path="$1" body="$2" out="$3" maxtime="$4"
+            local code="000"
+            local attempt
+            for attempt in 1 2 3 4 5 6; do
+              code=$(post_json "${path}" "${body}" "${out}" "${maxtime}")
+              case "${code}" in
+                502|503|504|000)
+                  echo "${path} attempt ${attempt} HTTP ${code}; retrying cold host" >&2
+                  sleep $((attempt * 15))
+                  ;;
+                *)
+                  printf '%s' "${code}"
+                  return 0
+                  ;;
+              esac
+            done
+            printf '%s' "${code}"
+          }
+
           require_ok_json() {
             # $1 = code, $2 = file, $3 = label
             local code="$1" file="$2" label="$3"
@@ -253,7 +275,13 @@ jobs:
             echo "::group::Round ${round}/${rounds} — full scan + densify"
 
             # --- Full signals scan (notices + floating/fixed PnL) ---
-            code=$(post_json "/api/signals/tick" '{}' /tmp/tick.json 90)
+            # Retry only the first wake. Later calls run against a host that
+            # already answered, and retrying every 30s MTM could exhaust the job.
+            if [ "${round}" -eq 1 ]; then
+              code=$(post_json_resilient "/api/signals/tick" '{}' /tmp/tick.json 90)
+            else
+              code=$(post_json "/api/signals/tick" '{}' /tmp/tick.json 90)
+            fi
             require_ok_json "${code}" /tmp/tick.json "signals/tick round ${round}"
             if ! grep -q '"ok"[[:space:]]*:[[:space:]]*true' /tmp/tick.json; then
               echo "::error::Tick JSON missing ok:true — watcher did not complete (round ${round})."

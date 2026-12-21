@@ -84,6 +84,7 @@ OANDA JP の **REST** は Gold＋プロ＋NY残高¥25万が必要です。Gold 
 | `POST /api/push/subscribe` | 購読登録 |
 | `POST /api/push/unsubscribe` | 購読解除 |
 | `GET /api/signals/recent` | サーバー監視のお知らせ + 固定/浮動仮損益 |
+| `GET /api/health` | プロセス生存確認（keep-warm。秘密情報なし） |
 | `POST /api/signals/tick` | シグナル監視 keepalive（`mtmOnly` で浮動/固定 PnL のみ） |
 | `GET`/`PUT /api/paper` | レガシー耐久ペーパー口座（UI 非表示・新規自動発注なし） |
 | `GET /api/broker/status` | 有効口座＋MT5ブリッジ状態（読み取り・`ordersEnabled: false`） |
@@ -92,6 +93,7 @@ OANDA JP の **REST** は Gold＋プロ＋NY残高¥25万が必要です。Gold 
 | `GET /api/broker/mt5/intents` | ブリッジがインテントを claim（hard-off 時は空） |
 | `POST /api/broker/mt5/intents/[id]/ack` | 発注結果の ack/fail |
 | `instrumentation.ts` → `startSignalWatcher()` | 約1分周期のシグナル監視＋お知らせ＋TP/SL 固定仮損益／約15秒周期のシグナル仮損益 MTM（稼働中） |
+| `instrumentation.ts` → `startKeepWarm()` | 約20秒ごとにローカル `/api/health`。アイドル休止で監視が止まるのを防ぐ |
 
 ### Web Push（任意・推奨）
 
@@ -118,7 +120,7 @@ npm run dev
 
 ## 休止防止（無料・GitHub Actions）
 
-Cursor アプリはアイドルで休止しうるため、GitHub Actions（`.github/workflows/keepalive.yml`）が **5分ごと（分オフセット付き cron）**に起こし、各 wake の中で最大約55分ブリッジします。
+Cursor アプリはアイドルで休止しうる。起動後は `instrumentation.ts` の keep-warm が約20秒ごとにローカル `/api/health` を叩き、プロセス上の監視タイマーが止まらないようにする。すでに休止したホストは自分では起きられない。その場合は GitHub Actions（`.github/workflows/keepalive.yml`）が **5分ごと（分オフセット付き cron）**に起こし、各 wake の中で最大約55分ブリッジする。最初のフル tick が HTTP 502 のときはコールド起動として数回やり直す。
 
 - `POST /api/signals/tick` — シグナル監視＋固定/浮動仮損益＋プッシュ（約5分ごとに再実行）
 - `POST /api/analysis/tick` — 常時分析の keepalive
@@ -152,7 +154,7 @@ Privileged routes (`/api/analyze`, `/api/analysis/tick`, `/api/signals/tick`, `/
 3. GitHub → FX → Settings → Secrets and variables → Actions → `CURSOR_API_KEY`（ゲート用）と、別値の `ENMYAKU_KEEPALIVE_TOKEN`（アプリ認可用）を設定（末尾改行なし）  
 4. Actions → **keepalive** → **Run workflow** → `"ok": true`  
 
-コード側の in-process `setInterval` だけでは、ホストがアイドル休止すると止まります。プラットフォーム公式の「ゲートを通らない内部 cron」はドキュメント上ありません。
+コード側の in-process `setInterval` だけでは、ホストがアイドル休止すると止まります。keep-warm は起動中のプロセスを起こし続けるためのもので、すでに眠ったホストは GitHub の schedule か、アプリを一度開く操作で起こします。手動の workflow_dispatch は不要です。プラットフォーム公式の「ゲートを通らない内部 cron」はドキュメント上ありません。
 
 ## スコープ外（v1）
 
