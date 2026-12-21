@@ -118,13 +118,13 @@ npm run dev
 
 ## 休止防止（無料・GitHub Actions）
 
-Cursor アプリはアイドルで休止しうるため、GitHub Actions（`.github/workflows/keepalive.yml`）が **5分ごと（分オフセット付き cron）**に起こし、各 wake の中で最大約55分ブリッジします。最初のフル tick が HTTP 502/503/504、または応答なしのときは、コールド起動として数回やり直します。
+Cursor アプリはアイドルで休止しうるため、GitHub Actions（`.github/workflows/keepalive.yml`）が **5分ごと（分オフセット付き cron）**に起こし、各 wake の中で最大約55分ブリッジします。最初のフル tick が HTTP 502/503/504、または応答なしのときは、コールド起動として数回やり直します。ブリッジが成功すると、同じ workflow が次の約55分ブリッジを `main` で起動します。GitHub の schedule が遅れても、閉じたままのお知らせ・決済・仮損益を続けます。手動の Run workflow は不要です。
 
 - `POST /api/signals/tick` — シグナル監視＋固定/浮動仮損益＋プッシュ（約5分ごとに再実行）
 - `POST /api/analysis/tick` — 常時分析の keepalive
 - `POST /api/signals/tick` `{ "mtmOnly": true }` × 約30秒間隔 — 休止ブリッジ中のシグナル仮損益／TP・SL
 
-**GitHub の硬制限:** `schedule` の最短は5分だが best-effort。負荷時（特に毎時ちょうど）は遅延し、キューされた実行は **落とされる**ことがある。このリポでは素の `*/5` が実測で中央値約60分ギャップだったため、cron を `:00` からずらし、wake 内 densify でギャップを埋める。新しい wake が来たら concurrency で古いブリッジをキャンセルする。
+**GitHub の硬制限:** `schedule` の最短は5分だが best-effort。負荷時（特に毎時ちょうど）は遅延し、キューされた実行は **落とされる**ことがある。このリポでは素の `*/5` が実測で中央値約60分ギャップだったため、cron を `:00` からずらし、wake 内 densify でギャップを埋める。成功したブリッジのあと、次の約55分ブリッジを自分で起動する。実行中のブリッジはキャンセルせず、次の wake は終わるまで待つ。
 
 **重要:** keepalive が 401 `sign_in_required` のまま失敗していると、PCを閉じたあとのお知らせ／固定仮損益は止まります（履歴もサーバー側で増えません）。
 
@@ -152,7 +152,7 @@ Privileged routes (`/api/analyze`, `/api/analysis/tick`, `/api/signals/tick`, `/
 3. GitHub → FX → Settings → Secrets and variables → Actions → `CURSOR_API_KEY`（ゲート用）と、別値の `ENMYAKU_KEEPALIVE_TOKEN`（アプリ認可用）を設定（末尾改行なし）  
 4. Actions → **keepalive** → **Run workflow** → `"ok": true`  
 
-コード側の in-process `setInterval` だけでは、ホストがアイドル休止すると止まります。プラットフォーム公式の「ゲートを通らない内部 cron」はドキュメント上ありません。
+コード側の in-process `setInterval` だけでは、ホストがアイドル休止すると止まります。ブリッジが終わったあと次の schedule が数時間来ないと、閉じたままの更新は止まります。成功した keepalive が次の約55分ブリッジを起動するので、その空白をユーザー操作なしで埋めます。プラットフォーム公式の「ゲートを通らない内部 cron」はドキュメント上ありません。
 
 ## スコープ外（v1）
 
