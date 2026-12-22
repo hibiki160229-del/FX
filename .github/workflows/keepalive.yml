@@ -26,12 +26,18 @@
 #    for up to ~55 minutes so closed-app PnL/notices stay hot even when
 #    GitHub only delivers ~hourly schedule events.
 # 4) If the first full tick gets HTTP 502/503/504 or no response, retry
-#    the cold host instead of exiting. Later ticks stay single-shot.
-# 5) After a successful bridge, dispatch the next ~55 min bridge on main.
-#    Last week stayed hot when the next schedule arrived near the end of a
-#    bridge. GitHub now often delivers hours later, and the idle host stops
-#    the in-process watcher. Chaining keeps last week's bridge length
-#    without waiting for that delayed schedule or a manual run.
+#    the cold host instead of exiting. Later ticks stay single-shot for
+#    those cold-host codes so a 30s densify loop cannot exhaust the job.
+# 5) A private-gate HTTP 401 {"error":"sign_in_required"} can land mid-bridge
+#    after earlier ticks in the same job returned 200. Retry that tick the
+#    same way as a cold-host miss. App admin failures stay HTTP 403
+#    "admin authorization required" and are not retried as a gate blip.
+# 6) After a bridge, dispatch the next ~55 min bridge on main — including
+#    when this run failed — unless the job was cancelled or this was a
+#    dump-only run. Last week stayed hot when the next schedule arrived
+#    near the end of a bridge. GitHub now often delivers hours later, and
+#    the idle host stops the in-process watcher. Chaining keeps last week's
+#    bridge length without waiting for that delayed schedule or a manual run.
 name: keepalive
 
 on:
@@ -63,10 +69,11 @@ permissions:
 jobs:
   tick:
     runs-on: ubuntu-latest
-    # Cover the ~55 min bridge plus the first-tick cold-host retries.
-    timeout-minutes: 65
+    # Cover the ~55 min bridge plus cold-host and private-gate 401 retries.
+    timeout-minutes: 75
     steps:
       - name: Keepalive bridge (full scan + densify)
+        id: bridge
         env:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
           ENMYAKU_KEEPALIVE_TOKEN: ${{ secrets.ENMYAKU_KEEPALIVE_TOKEN }}
@@ -233,24 +240,49 @@ jobs:
             curl "${curl_args[@]}" -d "${body}" "${APP_URL}${path}" || echo "000"
           }
 
+          # Private gate answers tick routes with HTTP 401
+          # ({"error":"sign_in_required"} or an HTML login wall).
+          # App admin auth is HTTP 403 "admin authorization required" and
+          # must not be retried as a transient gate miss.
+          is_private_gate_401() {
+            [ "$1" = "401" ]
+          }
+
           # Cold host often answers the first wake with HTTP 502
           # "The app didn't respond". Retry before treating the wake as failed.
+          # $5 = retry_cold (1 = also retry 502/503/504/000). Gate 401 is
+          # retried on every tick, including later rounds and mtm densify.
           post_json_resilient() {
             local path="$1" body="$2" out="$3" maxtime="$4"
+            local retry_cold="${5:-0}"
             local code="000"
             local attempt
             for attempt in 1 2 3 4 5 6; do
               code=$(post_json "${path}" "${body}" "${out}" "${maxtime}")
-              case "${code}" in
-                502|503|504|000)
-                  echo "${path} attempt ${attempt} HTTP ${code}; retrying cold host" >&2
+              if [ "${retry_cold}" = "1" ]; then
+                case "${code}" in
+                  502|503|504|000)
+                    if [ "${attempt}" -lt 6 ]; then
+                      echo "${path} attempt ${attempt} HTTP ${code}; retrying cold host" >&2
+                      sleep $((attempt * 15))
+                    else
+                      echo "${path} attempt ${attempt} HTTP ${code}; cold host retries exhausted" >&2
+                    fi
+                    continue
+                    ;;
+                esac
+              fi
+              if is_private_gate_401 "${code}"; then
+                if [ "${attempt}" -lt 6 ]; then
+                  echo "${path} attempt ${attempt} HTTP 401 private gate; retrying" >&2
                   sleep $((attempt * 15))
-                  ;;
-                *)
-                  printf '%s' "${code}"
-                  return 0
-                  ;;
-              esac
+                else
+                  echo "${path} attempt ${attempt} HTTP 401 private gate; retries exhausted" >&2
+                fi
+                continue
+              fi
+              printf '%s' "${code}"
+              return 0
             done
             printf '%s' "${code}"
           }
@@ -288,12 +320,12 @@ jobs:
             echo "::group::Round ${round}/${rounds} — full scan + densify"
 
             # --- Full signals scan (notices + floating/fixed PnL) ---
-            # Retry only the first wake. Later calls run against a host that
-            # already answered, and retrying every 30s MTM could exhaust the job.
+            # Cold-host 502 retry stays on the first wake. Private-gate 401
+            # is retried on every full tick, including later rounds.
             if [ "${round}" -eq 1 ]; then
-              code=$(post_json_resilient "/api/signals/tick" '{}' /tmp/tick.json 90)
+              code=$(post_json_resilient "/api/signals/tick" '{}' /tmp/tick.json 90 1)
             else
-              code=$(post_json "/api/signals/tick" '{}' /tmp/tick.json 90)
+              code=$(post_json_resilient "/api/signals/tick" '{}' /tmp/tick.json 90 0)
             fi
             require_ok_json "${code}" /tmp/tick.json "signals/tick round ${round}"
             if ! grep -q '"ok"[[:space:]]*:[[:space:]]*true' /tmp/tick.json; then
@@ -306,7 +338,7 @@ jobs:
             esac
 
             # --- Analysis keepalive ---
-            code=$(post_json "/api/analysis/tick" '{}' /tmp/analysis.json 120)
+            code=$(post_json_resilient "/api/analysis/tick" '{}' /tmp/analysis.json 120 0)
             require_ok_json "${code}" /tmp/analysis.json "analysis/tick round ${round}"
             case "${code}" in
               200|204) analysis_ok=$((analysis_ok + 1)) ;;
@@ -319,12 +351,16 @@ jobs:
             for i in 1 2 3 4 5 6 7 8 9; do
               sleep 30
               mtm_total=$((mtm_total + 1))
-              code=$(post_json "/api/signals/tick" '{"mtmOnly":true}' /tmp/mtm.json 60)
+              code=$(post_json_resilient "/api/signals/tick" '{"mtmOnly":true}' /tmp/mtm.json 60 0)
               echo "mtm r${round}#${i} HTTP ${code}"
               head -c 500 /tmp/mtm.json || true
               echo
-              if [ "${code}" = "401" ] || [ "${code}" = "403" ]; then
+              if [ "${code}" = "401" ]; then
                 echo "::error::Private gate blocked mtm densify (HTTP ${code})."
+                exit 1
+              fi
+              if [ "${code}" = "403" ]; then
+                echo "::error::App admin auth blocked mtm densify (HTTP ${code})."
                 exit 1
               fi
               if grep -qiE '<!doctype|sign_in_required|<html' /tmp/mtm.json 2>/dev/null; then
@@ -353,13 +389,19 @@ jobs:
           fi
 
       - name: Start the next ~55 min bridge
-        if: success() && github.event.inputs.dump_fixed_only != 'true'
+        # Keep the chain alive after a failed tick (for example one private-gate
+        # 401). Skip cancelled jobs and dump-only runs.
+        if: ${{ always() && !cancelled() && github.event.inputs.dump_fixed_only != 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           # workflow_dispatch from GITHUB_TOKEN does start a new run.
           # Queueing keeps this finishing job from being cancelled.
+          if [ "${{ steps.bridge.outcome }}" != "success" ]; then
+            echo "bridge did not succeed; waiting briefly before chaining the next keepalive"
+            sleep 30
+          fi
           code="$(
             curl -sS -o /tmp/chain.json -w "%{http_code}" \
               -X POST \
