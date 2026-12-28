@@ -9,10 +9,12 @@ OANDA JP の **MT5標準API**（東京 TY3・スタンダードプラン）へ�
 ## 前提
 
 1. OANDA マイページで **東京サーバー MT5 FX スタンダード** サブアカウントを作成
-2. Windows に [MetaTrader 5](https://www.metatrader5.com/) をインストールし、TY3 にログイン
+2. Windows に [MetaTrader 5](https://www.metatrader5.com/) をインストールし、**ブリッジ起動前に MT5 へログイン済み**にする（口座番号とサーバーが表示されている状態）
 3. 同じ Windows に Python 3.10+ と本ディレクトリの依存を入れる
 4. クラウド App Secrets に `MT5_BRIDGE_TOKEN`（長いランダム文字列）を設定し、**同じ値**をこのブリッジにも設定
-5. アプリが **Private** のままなら、オーナー本人の Cursor API キー／アプリ開放トークンを、keepalive と同じ手順で用意する（下の「Private ゲート」）
+5. アプリが **Private** のままなら、オーナー本人の Cursor API キー／アプリ開放トークンを、keepalive と同じヘッダーで渡す（下の「Private ゲート」）
+
+ブリッジの `connect_mt5` は、まず資格情報なしの `mt5.initialize()` で **すでに起動・ログイン済みのターミナルに接続**します。これが失敗したときだけ、`config.env` の login / password / server で再試行します。OTP や証明書パスワードが必要な口座では、先に login/password/server を渡すと `(-7, 'Unsupported authorization mode, OTP or certificate password needed.')` になります。MT5 側でログインを済ませてからブリッジを起動してください。
 
 ## セットアップ
 
@@ -43,19 +45,21 @@ POLL_SECONDS=5
 
 マネーゲームは Private のままです。`*.apps.grok.bot` へスクリプトから入るときは、公式どおり **`x-cursor-app-token` だけ**がゲートを開けます（`Authorization: Bearer` は `api.cursor.com` 用で、このアプリ URL ではゲートを開けません）。
 
-オーナーは keepalive と同じ手順でキーを用意します。
-
-1. Dashboard → **API Keys** → **User** タブで、**アプリ所有者本人**の Personal API key を新規作成し、表示された値をそのままコピー（表のマスク値は不可）
-2. チーム利用時: Apps dashboard のチーム管理者設定で **Allow API keys opening apps** を **ON**（オフだと正しいキーでもゲートで止まる）
-3. コピーした値を、このディレクトリの gitignore 済み `config.env` の `ENMYAKU_APP_TOKEN` に書く（末尾の改行や空白は入れない）
-
-ブリッジはすべてのリクエストに `x-cursor-app-token: <ENMYAKU_APP_TOKEN>` を付けます。これとは別に、クラウドの App Secrets と `config.env` の **`MT5_BRIDGE_TOKEN` も必須**です（`Authorization: Bearer`）。ゲート用キーをブリッジ認証の代わりには使いません。
+ブリッジはすべてのリクエストに `x-cursor-app-token: <ENMYAKU_APP_TOKEN>` を付けます。これとは別に、クラウドの App Secrets と `config.env` の **`MT5_BRIDGE_TOKEN` も必須**です（`Authorization: Bearer`）。ゲート用キーをブリッジ認証の代わりには使いません。チームでは Apps dashboard の **Allow API keys opening apps** がオフだと、正しいキーでもゲートで止まります。
 
 心拍や intents の応答がサインイン HTML、または JSON の `sign_in_required` のときは、ブリッジのログにゲート失敗として出します。そのときは `ENMYAKU_APP_TOKEN`、キー開放の許可、Private のままかを確認してください。
 
+心拍が HTTP 403 で `{"error":"missing_permission","message":"..."}` を返したときは、ブリッジはその **message をそのまま**ログに出します。これはトークン未設定ではありません。`ENMYAKU_APP_TOKEN` は送られています。サーバー本文の例:
+
+```
+This API key does not have the Open apps permission. Create a key from the app's page in Cursor.
+```
+
+この利用者の実行では、Grok Build キーに All permissions を付けても同じ 403 が返り、アプリページのメニューにキー作成ボタンはありませんでした。ダッシュボードに表示されていない手順は、ここでは案内しません。
+
 ## 起動
 
-MT5 を起動した状態で:
+MT5 を起動し、**すでにログインした状態**で:
 
 ```bat
 .venv\Scripts\activate
