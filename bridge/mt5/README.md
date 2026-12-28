@@ -21,7 +21,7 @@ OANDA の本番 MT5 はログインのたびに OTP が必要です。Python の
 1. `connect_mt5` は資格情報なしの `mt5.initialize()` のあと、失敗すると login / password / server で再試行していた。`MT5_SERVER` には常に既定値があるので、この再試行は必ず走る。表示されるエラーは再試行側の -7 だけで、最初の接続エラーは消える。
 2. 引数なしの `initialize()` は汎用の MetaTrader 5 を探す。OANDA 版の既定場所は `C:\Program Files\OANDA MetaTrader 5\terminal64.exe` で、起動中のログイン済みウィンドウに付かないことがある。公式仕様では login を省略しても「最後の口座」と端末に保存されたパスワードで認可する。本番口座ではそれが OTP なしの再ログインになり、-7 になり得る。
 
-そのためブリッジは、起動中の `terminal64.exe`（なければ `MT5_PATH`、なければ OANDA の既定パス）へ **パスだけ**渡して接続します。再ログインはしません。
+そのためブリッジは、**いま起動している OANDA の** `terminal64.exe` へ **パスだけ**渡して接続します。再ログインはしません。起動していない別ブローカーの MetaTrader 5 には `initialize` しません。`initialize(path)` は止まっている端末を起動してしまうので、一度成功したあとに `-6 Authorization failed` が出たあと、別パスや引数なしの `initialize()` を呼ぶと IPC timeout になり、次の接続も壊れます。
 
 パスの調べ方: デスクトップの MT5 アイコンを右クリック → 「ファイルの場所を開く」→ そのフォルダの `terminal64.exe`。
 
@@ -65,7 +65,7 @@ POLL_SECONDS=5
 This API key does not have the Open apps permission. Create a key from the app's page in Cursor.
 ```
 
-この利用者の実行では、Grok Build キーに All permissions を付けても同じ 403 が返り、アプリページのメニューにキー作成ボタンはありませんでした。ダッシュボードに表示されていない手順は、ここでは案内しません。
+この利用者の実行では、Grok Build キーに All permissions を付けても同じ 403 が返り、アプリページのメニューにキー作成ボタンはありませんでした。ダッシュボードに表示されていない手順は、ここでは案内しません。アプリの公開範囲は変えません。MT5 の `-6` とは別件です。
 
 ## 起動
 
@@ -79,7 +79,7 @@ cd bridge\mt5
 python bridge.py
 ```
 
-成功時の先頭付近は `mt5: connected=True (ok attach login=… server=… path=…)` です。`connected=False` のときは、ログの `initialize(path=...)` と `MT5_PATH` を確認してください。Python は再ログインしません。
+成功時の先頭付近は `mt5: connected=True (ok attach login=… server=… path=…)` です。`connected=False` で `-6 Authorization failed` のときは、OANDA MT5 以外を閉じ、残っている `python bridge.py` を止め、OANDA MT5 を再起動して OTP ログインし直してから再実行してください。右下の接続が緑で、口座 `900384829` と `OANDA-Japan MT5 Live` が見えている状態にします。Python は再ログインしません。
 
 心拍がクラウドの「本口座設定 → MT5 ブリッジ」に反映されます。hard-off 中は注文を出さず、心拍と空ポーリングのみです。
 
