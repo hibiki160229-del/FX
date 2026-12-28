@@ -65,18 +65,24 @@ POLL_SECONDS=5
 This API key does not have the Open apps permission. Create a key from the app's page in Cursor.
 ```
 
-この利用者の実行では、Grok Build キーに All permissions を付けても同じ 403 が返り、アプリページのメニューにキー作成ボタンはありませんでした。ダッシュボードに表示されていない手順は、ここでは案内しません。アプリの公開範囲は変えません。MT5 の `-6` とは別件です。
+この 403 は `/api/broker/mt5/heartbeat` のアプリコードではなく、Private ゲートがキーの Open apps 権限を拒否したときに返します。ブリッジや心拍ルートの変更では権限は付きません。公式ドキュメントでは、Public アプリはサインインもキーも不要です。Private のままなら、Open apps 権限のあるキーが必要です。応答本文は「アプリのページからキーを作れ」と書いていますが、この利用者の実行では Grok Build キーに All permissions を付けても同じ 403 が返り、アプリページのメニューにキー作成ボタンはありませんでした。ダッシュボードに表示されていない手順は、ここでは案内しません。アプリの公開範囲は変えません。MT5 の `-6` とは別件です。
 
 ## 起動
 
 MT5 を起動し、**すでにログインした状態**で（口座番号と `OANDA-Japan MT5 Live` が見えていること）:
 
+Windows では `bridge\mt5\start-bridge.bat` をダブルクリックします。このファイルは自分のフォルダへ移動し、`.venv\Scripts\python.exe` で `bridge.py` を起動します。秘密値はファイルに書かず、画面にも出しません。初回だけ `.venv` が無ければ作り、`config.env` が無ければ止まります。コードを取り込むときは、その前に一度だけ:
+
 ```bat
 cd C:\Users\hibiki\FX
 git pull
-cd bridge\mt5
-.venv\Scripts\activate
-python bridge.py
+```
+
+同じ起動をコマンドで行う場合:
+
+```bat
+cd /d C:\Users\hibiki\FX\bridge\mt5
+start-bridge.bat
 ```
 
 成功時の先頭付近は `mt5: connected=True (ok attach login=… server=… path=…)` です。`connected=False` で `-6 Authorization failed` のときは、OANDA MT5 以外を閉じ、残っている `python bridge.py` を止め、OANDA MT5 を再起動して OTP ログインし直してから再実行してください。右下の接続が緑で、口座 `900384829` と `OANDA-Japan MT5 Live` が見えている状態にします。Python は再ログインしません。

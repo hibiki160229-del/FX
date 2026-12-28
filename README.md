@@ -44,7 +44,7 @@ OANDA JP の **REST** は Gold＋プロ＋NY残高¥25万が必要です。Gold 
 | `MT5_DEFAULT_VOLUME` | 既定ロット（任意・既定 `0.01`） |
 | `EXECUTION_BACKEND` | `mt5_bridge`（既定）または将来の `oanda_rest` |
 
-**`AUTO_TRADE_HARD_OFF` はコード上 true** — 心拍・接続 UI のみ有効。実注文キューはハードオフ解除後です。手順は `bridge/mt5/README.md`。
+**`AUTO_TRADE_HARD_OFF` はコード上 true** — 心拍・接続 UI のみ有効。実注文キューはハードオフ解除後です。Windows の起動は `bridge/mt5/start-bridge.bat`。手順は `bridge/mt5/README.md`。
 
 ## OANDA 口座モード（デモ ⇄ 本口座・REST 任意）
 
