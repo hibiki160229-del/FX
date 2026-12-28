@@ -118,11 +118,9 @@ class ConnectMt5AttachTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("mt5 attach failed", note)
         self.assertIn("Authorization failed", note)
-        self.assertTrue(fake.calls)
-        for args, kwargs in fake.calls:
-            self.assertEqual(kwargs, {})
-            self.assertEqual(args, (self.path,))
+        self.assertEqual(fake.calls, [((self.path,), {})])
         self.assertGreaterEqual(fake.shutdown_calls, 1)
+        self.assertTrue(bridge.attach_authorization_failed(note))
         joined = " ".join(str(call) for call in fake.calls)
         self.assertNotIn("secret-password", joined)
         self.assertNotIn(self.other, joined)
@@ -138,6 +136,23 @@ class ConnectMt5AttachTests(unittest.TestCase):
             ok, note = bridge.connect_mt5()
         self.assertTrue(ok, note)
         self.assertEqual(fake.calls[0], ((self.path,), {}))
+
+    def test_ipc_timeout_retries_same_oanda_path_once(self) -> None:
+        fake = FakeMt5(
+            succeed_paths=set(),
+            fail_error=(-10005, "IPC timeout"),
+        )
+        self._install(fake)
+        with (
+            patch.object(bridge, "running_terminal_exes", return_value=([self.path], True)),
+            patch.object(bridge, "configured_terminal_path", return_value=self.path),
+            patch.object(bridge.time, "sleep", return_value=None),
+        ):
+            ok, note = bridge.connect_mt5()
+        self.assertFalse(ok)
+        self.assertIn("IPC timeout", note)
+        self.assertEqual(fake.calls, [((self.path,), {}), ((self.path,), {})])
+        self.assertFalse(bridge.attach_authorization_failed(note))
 
     def test_does_not_attach_to_other_broker_when_oanda_is_not_running(self) -> None:
         fake = FakeMt5(succeed_paths={self.other})
