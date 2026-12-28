@@ -17,6 +17,11 @@ export type FixedPnlOverviewRow = {
    * `valuedAt`. Falls back to `when` when missing (legacy local rows).
    */
   settledAt?: number;
+  side?: "long" | "short";
+  /** Signal entry price — optional (rows frozen before it was stored). */
+  entryPrice?: number;
+  /** TP/SL price the yen was frozen at (snapshot `valuedAt`). */
+  exitPrice?: number;
 };
 
 export type FixedPnlOverview = {
@@ -71,6 +76,9 @@ export function summarizeFixedPnl(
       pnl,
       kind: "signal",
       ...(settledAt != null ? { settledAt } : {}),
+      ...(r.side === "long" || r.side === "short" ? { side: r.side } : {}),
+      ...(isPlausiblePrice(r.entryPrice) ? { entryPrice: r.entryPrice } : {}),
+      ...(isPlausiblePrice(r.exitPrice) ? { exitPrice: r.exitPrice } : {}),
     });
   }
 
@@ -186,11 +194,8 @@ export function groupFixedPnlByTokyoDay(
   const map = new Map<string, FixedPnlDailyTotal>();
 
   for (const r of rows) {
-    if (!isNoticeSideFixedKey(r.key, r.kind)) continue;
-    const settleMs = fixedPnlSettleMs(r);
-    if (!Number.isFinite(settleMs)) continue;
-    const day = tokyoDayKey(settleMs);
-    if (!day || isTokyoFxClosedDay(day)) continue;
+    const day = fixedPnlCalendarDay(r);
+    if (!day) continue;
     const pnl = normalizeFixedPnlYen(r.pnl);
     const cur = map.get(day) ?? {
       day,
@@ -207,6 +212,61 @@ export function groupFixedPnlByTokyoDay(
   }
 
   return [...map.values()].sort((a, b) => a.day.localeCompare(b.day));
+}
+
+/**
+ * Calendar cell a row is counted in (Asia/Tokyo settle day), or "" when it is
+ * not on the calendar (non notice-side key, bad settle ms, Sunday).
+ * Single source for both day nets and the day-detail list.
+ */
+export function fixedPnlCalendarDay(row: FixedPnlOverviewRow): string {
+  if (!isNoticeSideFixedKey(row.key, row.kind)) return "";
+  const settleMs = fixedPnlSettleMs(row);
+  if (!Number.isFinite(settleMs)) return "";
+  const day = tokyoDayKey(settleMs);
+  if (!day || isTokyoFxClosedDay(day)) return "";
+  return day;
+}
+
+/** Rows making up one calendar day's net, oldest 決済 first. */
+export function fixedPnlRowsForTokyoDay(
+  rows: FixedPnlOverviewRow[],
+  day: string,
+): FixedPnlOverviewRow[] {
+  if (!day) return [];
+  return rows
+    .filter((r) => fixedPnlCalendarDay(r) === day)
+    .sort(
+      (a, b) =>
+        fixedPnlSettleMs(a) - fixedPnlSettleMs(b) ||
+        a.when - b.when ||
+        a.key.localeCompare(b.key),
+    );
+}
+
+/** USDJPY-scale price guard — legacy rows stored a timestamp in `valuedAt`. */
+export function isPlausiblePrice(n: unknown): n is number {
+  return typeof n === "number" && Number.isFinite(n) && n > 0 && n < 1_000_000;
+}
+
+/**
+ * Entry price for display: stored value, else back out of the frozen yen
+ * (pnl = (exit − entry) × dir × lots × notional). Exact to display precision
+ * because yen are rounded to the integer.
+ */
+export function fixedPnlEntryPrice(
+  row: FixedPnlOverviewRow,
+  lotNotionalJpy: number,
+  lots = 1,
+): number | null {
+  if (isPlausiblePrice(row.entryPrice)) return row.entryPrice;
+  if (!isPlausiblePrice(row.exitPrice)) return null;
+  if (row.side !== "long" && row.side !== "short") return null;
+  const scale = lots * lotNotionalJpy;
+  if (!(scale > 0)) return null;
+  const dir = row.side === "long" ? 1 : -1;
+  const entry = row.exitPrice - normalizeFixedPnlYen(row.pnl) / (dir * scale);
+  return isPlausiblePrice(entry) ? entry : null;
 }
 
 /** Today as YYYY-MM-DD in Asia/Tokyo. */

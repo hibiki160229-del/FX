@@ -2,12 +2,12 @@
  * Device-local mirror of 固定仮損益 snapshots.
  * Survives accidental Postgres empty responses — but yields to an explicit
  * server wipeEpoch so intentional resets (and ¥100k→¥30k clean slate) stick.
- * Freezes are sticky (first write wins); history cap matches the server store.
+ * Freezes are sticky (first write wins); uncapped like the server store.
  */
 
-import { FIXED_PNL_HISTORY_MAX } from "@/lib/pnl/fixed-constants";
 import {
   isNoticeSideFixedKey,
+  isPlausiblePrice,
   normalizeFixedPnlYen,
 } from "@/lib/pnl/fixed-overview";
 
@@ -23,6 +23,7 @@ export type FixedPnlLocalRow = {
   valuedAt?: number;
   /** First freeze write time (ms) — calendar settle day. */
   updatedAt?: number;
+  entryPrice?: number;
 };
 
 export const FIXED_PNL_STORAGE_KEY = "enmyaku.fixed-pnl.v1";
@@ -78,6 +79,7 @@ function copyLocalRow(
     kind: "signal",
   };
   if (r.side) row.side = r.side;
+  if (isPlausiblePrice(r.entryPrice)) row.entryPrice = r.entryPrice;
   if (typeof r.valuedAt === "number" && Number.isFinite(r.valuedAt)) {
     row.valuedAt = r.valuedAt;
   }
@@ -91,7 +93,7 @@ function copyLocalRow(
   return row;
 }
 
-/** Soft-cap order: prefer settle time so day cells are not trimmed by notice age. */
+/** Newest settle first (same order as the server list). */
 function settleRank(r: FixedPnlLocalRow): number {
   return typeof r.updatedAt === "number" && Number.isFinite(r.updatedAt) && r.updatedAt > 0
     ? r.updatedAt
@@ -123,8 +125,7 @@ export function loadFixedPnlLocal(): FixedPnlLocalRow[] {
       .filter((r) => isNoticeSideFixedKey(r.key, r.kind))
       .filter((r) => r.when >= wipeEpoch)
       .map((r) => copyLocalRow(r))
-      .sort((a, b) => settleRank(b) - settleRank(a))
-      .slice(0, FIXED_PNL_HISTORY_MAX);
+      .sort((a, b) => settleRank(b) - settleRank(a));
   } catch {
     return [];
   }
@@ -138,9 +139,13 @@ export function saveFixedPnlLocal(items: FixedPnlLocalRow[]) {
     .filter((r) => isNoticeSideFixedKey(r.key, r.kind))
     .filter((r) => r.when >= wipeEpoch)
     .map((r) => copyLocalRow(r, { materializeSettle: true }))
-    .sort((a, b) => settleRank(b) - settleRank(a))
-    .slice(0, FIXED_PNL_HISTORY_MAX);
-  window.localStorage.setItem(FIXED_PNL_STORAGE_KEY, JSON.stringify(next));
+    .sort((a, b) => settleRank(b) - settleRank(a));
+  try {
+    window.localStorage.setItem(FIXED_PNL_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Quota full: keep the previous mirror rather than trimming rows.
+    // Postgres stays the source of truth for 合計 / カレンダー.
+  }
 }
 
 /**
@@ -188,11 +193,12 @@ export function mergeFixedPnlRows(
       filled.valuedAt = next.valuedAt;
     }
     if (!filled.side && next.side) filled.side = next.side;
+    if (!isPlausiblePrice(filled.entryPrice) && isPlausiblePrice(next.entryPrice)) {
+      filled.entryPrice = next.entryPrice;
+    }
     map.set(r.key, filled);
   }
-  return [...map.values()]
-    .sort((a, b) => settleRank(b) - settleRank(a))
-    .slice(0, FIXED_PNL_HISTORY_MAX);
+  return [...map.values()].sort((a, b) => settleRank(b) - settleRank(a));
 }
 
 /**

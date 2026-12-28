@@ -72,6 +72,9 @@ import {
 import type { IndicatorState, SignalHint } from "@/lib/types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+/** Matches the /api/pnl/fixed per-request batch guard. */
+const FIXED_PNL_UPLOAD_BATCH = 200;
+
 const DEFAULT_INDICATORS: IndicatorState = {
   ma: true,
   ema: false,
@@ -209,40 +212,46 @@ export function TradingDesk({ initial }: Props) {
         uploadedLocalFixed.current = true;
         return;
       }
-      const result = await fetchApiJson<{ ok?: boolean }>("/api/pnl/fixed", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          items: missing.map((r) => {
-            const item: Record<string, unknown> = {
-              key: r.key,
-              title: r.title,
-              when: r.when,
-              zone: r.zone,
-              pnl: r.pnl,
-              kind: r.kind,
-              side: r.side ?? "long",
-              valuedAt:
-                typeof r.valuedAt === "number" && Number.isFinite(r.valuedAt)
-                  ? r.valuedAt
-                  : r.when,
-            };
-            // Only send a real freeze settle time. Do NOT stamp notice `when`
-            // as updatedAt — that re-bucketed past calendar days when catch-up
-            // raced keepalive (yesterday nets kept moving).
-            if (
-              typeof r.updatedAt === "number" &&
-              Number.isFinite(r.updatedAt) &&
-              r.updatedAt > 0 &&
-              r.updatedAt !== r.when
-            ) {
-              item.updatedAt = r.updatedAt;
-            }
-            return item;
-          }),
-        }),
+      const items = missing.map((r) => {
+        const item: Record<string, unknown> = {
+          key: r.key,
+          title: r.title,
+          when: r.when,
+          zone: r.zone,
+          pnl: r.pnl,
+          kind: r.kind,
+          side: r.side ?? "long",
+          valuedAt:
+            typeof r.valuedAt === "number" && Number.isFinite(r.valuedAt)
+              ? r.valuedAt
+              : r.when,
+        };
+        if (typeof r.entryPrice === "number") item.entryPrice = r.entryPrice;
+        // Only send a real freeze settle time. Do NOT stamp notice `when`
+        // as updatedAt — that re-bucketed past calendar days when catch-up
+        // raced keepalive (yesterday nets kept moving).
+        if (
+          typeof r.updatedAt === "number" &&
+          Number.isFinite(r.updatedAt) &&
+          r.updatedAt > 0 &&
+          r.updatedAt !== r.when
+        ) {
+          item.updatedAt = r.updatedAt;
+        }
+        return item;
       });
-      if (result.ok) uploadedLocalFixed.current = true;
+      // Server caps each POST batch; send every missing row (no history cap).
+      for (let i = 0; i < items.length; i += FIXED_PNL_UPLOAD_BATCH) {
+        const result = await fetchApiJson<{ ok?: boolean }>("/api/pnl/fixed", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            items: items.slice(i, i + FIXED_PNL_UPLOAD_BATCH),
+          }),
+        });
+        if (!result.ok) return;
+      }
+      uploadedLocalFixed.current = true;
     };
 
     const sync = async () => {

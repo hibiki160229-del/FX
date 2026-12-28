@@ -127,6 +127,7 @@ function fixedFromNotice(
     side: n.side,
     valuedAt,
     updatedAt: Date.now(),
+    entryPrice: n.entryPrice,
   };
 }
 
