@@ -46,6 +46,8 @@ load_env_file(CONFIG_PATH)
 
 BASE_URL = os.environ.get("ENMYAKU_BASE_URL", "").rstrip("/")
 TOKEN = os.environ.get("MT5_BRIDGE_TOKEN", "").strip()
+# Private-app gate (same Cursor API key keepalive sends as x-cursor-app-token).
+APP_TOKEN = os.environ.get("ENMYAKU_APP_TOKEN", "").strip()
 MT5_LOGIN = os.environ.get("MT5_LOGIN", "").strip()
 MT5_PASSWORD = os.environ.get("MT5_PASSWORD", "").strip()
 MT5_SERVER = os.environ.get("MT5_SERVER", "OANDA-Japan-TY3").strip()
@@ -55,16 +57,71 @@ BRIDGE_VERSION = os.environ.get("BRIDGE_VERSION", "1.0.0").strip()
 
 
 def headers() -> dict[str, str]:
-    return {
+    h = {
         "Authorization": f"Bearer {TOKEN}",
         "Content-Type": "application/json",
         "Accept": "application/json",
     }
+    h["x-cursor-app-token"] = APP_TOKEN
+    return h
 
 
 def api(method: str, path: str, **kwargs: Any) -> requests.Response:
     url = f"{BASE_URL}{path}"
     return requests.request(method, url, headers=headers(), timeout=30, **kwargs)
+
+
+def is_sign_in_html(r: requests.Response) -> bool:
+    """True when the private-app gate returned a sign-in HTML page instead of JSON."""
+    ctype = (r.headers.get("Content-Type") or "").lower()
+    if "text/html" in ctype:
+        return True
+    head = (r.text or "")[:1200].lower()
+    return (
+        "<!doctype" in head
+        or "<html" in head
+        or "an app made with grok build" in head
+        or "open this app" in head
+    )
+
+
+def is_sign_in_json(r: requests.Response) -> bool:
+    try:
+        data = r.json()
+    except ValueError:
+        return False
+    return isinstance(data, dict) and data.get("error") == "sign_in_required"
+
+
+def gate_error_message(label: str, r: requests.Response) -> str:
+    return (
+        f"{label}: private gate blocked the bridge (HTTP {r.status_code}, "
+        "sign-in page / sign_in_required). "
+        "Set ENMYAKU_APP_TOKEN in config.env to your Cursor API key "
+        "(same x-cursor-app-token header as keepalive). "
+        "MT5_BRIDGE_TOKEN Bearer is still required. "
+        "Allow API keys opening apps must be ON for a private app."
+    )
+
+
+def raise_if_gate_blocked(r: requests.Response, label: str) -> None:
+    if is_sign_in_html(r) or is_sign_in_json(r):
+        raise RuntimeError(gate_error_message(label, r))
+
+
+def read_json(r: requests.Response, label: str) -> dict[str, Any]:
+    raise_if_gate_blocked(r, label)
+    r.raise_for_status()
+    try:
+        data = r.json()
+    except ValueError as e:
+        raise RuntimeError(
+            f"{label}: response was not JSON (HTTP {r.status_code}, "
+            f"content-type={r.headers.get('Content-Type', '')})"
+        ) from e
+    if not isinstance(data, dict):
+        raise RuntimeError(f"{label}: expected a JSON object")
+    return data
 
 
 def connect_mt5() -> tuple[bool, str]:
@@ -142,21 +199,22 @@ def send_heartbeat(connected: bool, note: str) -> dict[str, Any]:
         "noteJa": note,
     }
     r = api("POST", "/api/broker/mt5/heartbeat", data=json.dumps(payload))
-    r.raise_for_status()
-    return r.json()
+    return read_json(r, "heartbeat")
 
 
 def poll_intents() -> dict[str, Any]:
     r = api("GET", "/api/broker/mt5/intents?limit=10")
-    r.raise_for_status()
-    return r.json()
+    return read_json(r, "intents")
 
 
 def ack(intent_id: str, ok: bool, order_id: str | None, note: str) -> None:
     body = {"ok": ok, "mt5OrderId": order_id, "bridgeNote": note}
     r = api("POST", f"/api/broker/mt5/intents/{intent_id}/ack", data=json.dumps(body))
+    if is_sign_in_html(r) or is_sign_in_json(r):
+        print(gate_error_message("ack", r), file=sys.stderr)
+        return
     if r.status_code >= 400:
-        print(f"ack failed {r.status_code}: {r.text}", file=sys.stderr)
+        print(f"ack failed {r.status_code}: {r.text[:800]}", file=sys.stderr)
 
 
 def main() -> int:
@@ -166,8 +224,16 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
+    if not APP_TOKEN:
+        print(
+            "Set ENMYAKU_APP_TOKEN in config.env "
+            "(Cursor API key / app access token, same as keepalive "
+            "x-cursor-app-token). MT5_BRIDGE_TOKEN is still required.",
+            file=sys.stderr,
+        )
+        return 1
 
-    print(f"bridge start base={BASE_URL} server={MT5_SERVER}")
+    print(f"bridge start base={BASE_URL} server={MT5_SERVER} appGate=on")
     mt5_ok, mt5_note = connect_mt5()
     print(f"mt5: connected={mt5_ok} ({mt5_note})")
 
