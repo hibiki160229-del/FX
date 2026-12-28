@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -49,11 +50,27 @@ TOKEN = os.environ.get("MT5_BRIDGE_TOKEN", "").strip()
 # Private-app gate (same Cursor API key keepalive sends as x-cursor-app-token).
 APP_TOKEN = os.environ.get("ENMYAKU_APP_TOKEN", "").strip()
 MT5_LOGIN = os.environ.get("MT5_LOGIN", "").strip()
+# Kept for local config compatibility. Never passed to mt5.initialize:
+# OANDA live accounts require OTP, and a password login returns
+# (-7, 'Unsupported authorization mode, OTP or certificate password needed.').
 MT5_PASSWORD = os.environ.get("MT5_PASSWORD", "").strip()
-MT5_SERVER = os.environ.get("MT5_SERVER", "OANDA-Japan-TY3").strip()
+MT5_SERVER = os.environ.get("MT5_SERVER", "OANDA-Japan MT5 Live").strip()
+MT5_PATH = (
+    os.environ.get("MT5_PATH", "").strip()
+    or os.environ.get("MT5_TERMINAL_PATH", "").strip()
+)
 POLL_SECONDS = max(2, int(os.environ.get("POLL_SECONDS", "5") or "5"))
 HEARTBEAT_SECONDS = max(10, int(os.environ.get("HEARTBEAT_SECONDS", "30") or "30"))
-BRIDGE_VERSION = os.environ.get("BRIDGE_VERSION", "1.0.0").strip()
+BRIDGE_VERSION = os.environ.get("BRIDGE_VERSION", "1.0.1").strip()
+
+# OANDA Japan ships a branded terminal. Auto-detect looks for generic
+# MetaTrader 5 and can miss the already-logged-in OANDA window.
+OANDA_TERMINAL_CANDIDATES = (
+    r"C:\Program Files\OANDA MetaTrader 5\terminal64.exe",
+    r"C:\Program Files\OANDA MetaTrader 5\terminal.exe",
+    r"C:\Program Files (x86)\OANDA MetaTrader 5\terminal64.exe",
+    r"C:\Program Files\MetaTrader 5\terminal64.exe",
+)
 
 
 def headers() -> dict[str, str]:
@@ -153,35 +170,207 @@ def read_json(r: requests.Response, label: str) -> dict[str, Any]:
     return data
 
 
+def _norm_path(path: str) -> str:
+    return os.path.normcase(os.path.abspath(path))
+
+
+def configured_terminal_path() -> str:
+    return (
+        os.environ.get("MT5_PATH", "").strip().strip('"')
+        or os.environ.get("MT5_TERMINAL_PATH", "").strip().strip('"')
+        or MT5_PATH
+    )
+
+
+def _parse_executable_paths(text: str) -> list[str]:
+    found: list[str] = []
+    seen: set[str] = set()
+    for raw in text.splitlines():
+        line = raw.strip().strip('"')
+        if not line:
+            continue
+        lower = line.lower()
+        if lower in {"executablepath", "path"}:
+            continue
+        if lower.startswith("executablepath="):
+            line = line.split("=", 1)[1].strip().strip('"')
+        if not line.lower().endswith(("terminal64.exe", "terminal.exe")):
+            continue
+        key = _norm_path(line)
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append(line)
+    return found
+
+
+def running_terminal_exes() -> tuple[list[str], bool]:
+    """Paths of running MT5 terminals. Second value is True when the query ran."""
+    if sys.platform != "win32":
+        return [], False
+    commands = (
+        [
+            "powershell",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Get-CimInstance Win32_Process -Filter "
+            "\"Name='terminal64.exe' OR Name='terminal.exe'\" | "
+            "ForEach-Object { $_.ExecutablePath }",
+        ],
+        [
+            "wmic",
+            "process",
+            "where",
+            "name='terminal64.exe' or name='terminal.exe'",
+            "get",
+            "ExecutablePath",
+            "/FORMAT:LIST",
+        ],
+    )
+    for cmd in commands:
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if proc.returncode != 0:
+            continue
+        return _parse_executable_paths(proc.stdout or ""), True
+    return [], False
+
+
+def default_terminal_paths() -> list[str]:
+    roots: list[str] = []
+    for key in ("PROGRAMFILES", "PROGRAMW6432", "PROGRAMFILES(X86)"):
+        value = os.environ.get(key, "").strip()
+        if value and value not in roots:
+            roots.append(value)
+    local = os.environ.get("LOCALAPPDATA", "").strip()
+    if local:
+        roots.append(str(Path(local) / "Programs"))
+
+    names = (
+        Path("OANDA MetaTrader 5") / "terminal64.exe",
+        Path("OANDA MetaTrader 5") / "terminal.exe",
+        Path("MetaTrader 5") / "terminal64.exe",
+        Path("MetaTrader 5") / "terminal.exe",
+    )
+    found: list[str] = []
+    for root in roots:
+        for name in names:
+            candidate = str(Path(root) / name)
+            if Path(candidate).is_file():
+                found.append(candidate)
+    for candidate in OANDA_TERMINAL_CANDIDATES:
+        if Path(candidate).is_file() and candidate not in found:
+            found.append(candidate)
+    return found
+
+
+def candidate_terminal_paths(
+    running: list[str] | None = None,
+) -> list[str]:
+    """Attach order: config path, running OANDA exe, other running exe, install defaults."""
+    ordered: list[str] = []
+    seen: set[str] = set()
+
+    def add(path: str) -> None:
+        cleaned = path.strip().strip('"')
+        if not cleaned:
+            return
+        key = _norm_path(cleaned)
+        if key in seen:
+            return
+        seen.add(key)
+        ordered.append(cleaned)
+
+    add(configured_terminal_path())
+    running_paths = list(running) if running is not None else running_terminal_exes()[0]
+    oanda = [p for p in running_paths if "oanda" in p.lower()]
+    other = [p for p in running_paths if p not in oanda]
+    for path in oanda + other:
+        add(path)
+    for path in default_terminal_paths():
+        add(path)
+    return ordered
+
+
+def _logged_in_note(mt5: Any, path: str | None) -> tuple[bool, str]:
+    info = mt5.account_info()
+    login = int(getattr(info, "login", 0) or 0) if info is not None else 0
+    server = str(getattr(info, "server", "") or "") if info is not None else ""
+    where = path or "auto"
+    if login <= 0:
+        return False, (
+            f"attached to {where} but MT5 is not logged in. "
+            "Log in on the terminal (OTP) first. Python will not re-login."
+        )
+    note = f"ok attach login={login} server={server} path={where}"
+    if MT5_LOGIN.isdigit() and int(MT5_LOGIN) != login:
+        note += f" (config MT5_LOGIN={MT5_LOGIN} differs)"
+    return True, note
+
+
 def connect_mt5() -> tuple[bool, str]:
     try:
         import MetaTrader5 as mt5  # type: ignore
     except ImportError:
         return False, "MetaTrader5 package missing (Windows + pip install MetaTrader5)"
 
-    # Attach to the running terminal that is already logged in. Passing
-    # login/password/server first fails on OTP / certificate accounts with
-    # (-7, 'Unsupported authorization mode, OTP or certificate password needed.').
+    # Reuse the already-logged-in GUI session. Do not pass login/password/server:
+    # MetaTrader5 then authorizes with the saved password, and this OANDA live
+    # account returns (-7, 'Unsupported authorization mode, OTP or certificate
+    # password needed.'). PR #119 still did that on fallback because MT5_SERVER
+    # always has a default, and it printed only the fallback error.
+    running, query_ok = running_terminal_exes()
+    configured = configured_terminal_path()
+    if sys.platform == "win32" and query_ok and not running and not configured:
+        return False, (
+            "OANDA MT5 is not running. Start terminal64.exe, log in with OTP, "
+            "then rerun. Python will not re-login."
+        )
+
+    attempts: list[str] = []
+    running_keys = {_norm_path(p) for p in running}
+    configured_key = _norm_path(configured) if configured else ""
+    for path in candidate_terminal_paths(running):
+        key = _norm_path(path)
+        if Path(path).is_file() or key in running_keys or key == configured_key:
+            if mt5.initialize(path):
+                ok, note = _logged_in_note(mt5, path)
+                if ok:
+                    return True, note
+                attempts.append(note)
+                mt5.shutdown()
+                continue
+            attempts.append(f"initialize(path={path}) failed: {mt5.last_error()}")
+            continue
+        attempts.append(f"skip missing path={path}")
+
+    # Last attach-only try. Still no credentials. Bare initialize() can miss
+    # the OANDA-branded terminal or start another instance that re-authorizes.
     if mt5.initialize():
-        return True, "ok"
-    attach_err = mt5.last_error()
+        ok, note = _logged_in_note(mt5, None)
+        if ok:
+            return True, note
+        attempts.append(note)
+        mt5.shutdown()
+    else:
+        attempts.append(f"initialize() failed: {mt5.last_error()}")
 
-    login = int(MT5_LOGIN) if MT5_LOGIN.isdigit() else None
-    kwargs: dict[str, Any] = {}
-    if login is not None:
-        kwargs["login"] = login
-    if MT5_PASSWORD:
-        kwargs["password"] = MT5_PASSWORD
-    if MT5_SERVER:
-        kwargs["server"] = MT5_SERVER
-
-    if not kwargs:
-        return False, f"mt5.initialize failed: {attach_err}"
-
-    if not mt5.initialize(**kwargs):
-        err = mt5.last_error()
-        return False, f"mt5.initialize failed: {err}"
-    return True, "ok"
+    detail = "; ".join(attempts) if attempts else "no terminal path found"
+    hint = (
+        "Set MT5_PATH to the running terminal64.exe "
+        r"(OANDA default: C:\Program Files\OANDA MetaTrader 5\terminal64.exe). "
+        "Keep the GUI logged in. This bridge does not send login/password."
+    )
+    return False, f"mt5 attach failed: {detail}. {hint}"
 
 
 def place_market(intent: dict[str, Any]) -> tuple[bool, str | None, str]:
