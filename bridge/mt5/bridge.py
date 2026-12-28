@@ -85,12 +85,38 @@ def is_sign_in_html(r: requests.Response) -> bool:
     )
 
 
-def is_sign_in_json(r: requests.Response) -> bool:
+def response_json_object(r: requests.Response) -> dict[str, Any] | None:
     try:
         data = r.json()
     except ValueError:
-        return False
-    return isinstance(data, dict) and data.get("error") == "sign_in_required"
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def is_sign_in_json(r: requests.Response) -> bool:
+    data = response_json_object(r)
+    return data is not None and data.get("error") == "sign_in_required"
+
+
+class MissingPermissionError(RuntimeError):
+    """HTTP 403 missing_permission — print the server message as-is."""
+
+
+def missing_permission_server_message(r: requests.Response) -> str | None:
+    """Exact server message for HTTP 403 missing_permission, else None.
+
+    Does not treat this as a missing token. The key was accepted enough to
+    return this JSON; the gate refused Open apps permission.
+    """
+    if r.status_code != 403:
+        return None
+    data = response_json_object(r)
+    if data is None or data.get("error") != "missing_permission":
+        return None
+    msg = data.get("message")
+    if isinstance(msg, str) and msg:
+        return msg
+    return None
 
 
 def gate_error_message(label: str, r: requests.Response) -> str:
@@ -105,6 +131,9 @@ def gate_error_message(label: str, r: requests.Response) -> str:
 
 
 def raise_if_gate_blocked(r: requests.Response, label: str) -> None:
+    perm = missing_permission_server_message(r)
+    if perm is not None:
+        raise MissingPermissionError(perm)
     if is_sign_in_html(r) or is_sign_in_json(r):
         raise RuntimeError(gate_error_message(label, r))
 
@@ -130,6 +159,13 @@ def connect_mt5() -> tuple[bool, str]:
     except ImportError:
         return False, "MetaTrader5 package missing (Windows + pip install MetaTrader5)"
 
+    # Attach to the running terminal that is already logged in. Passing
+    # login/password/server first fails on OTP / certificate accounts with
+    # (-7, 'Unsupported authorization mode, OTP or certificate password needed.').
+    if mt5.initialize():
+        return True, "ok"
+    attach_err = mt5.last_error()
+
     login = int(MT5_LOGIN) if MT5_LOGIN.isdigit() else None
     kwargs: dict[str, Any] = {}
     if login is not None:
@@ -138,6 +174,9 @@ def connect_mt5() -> tuple[bool, str]:
         kwargs["password"] = MT5_PASSWORD
     if MT5_SERVER:
         kwargs["server"] = MT5_SERVER
+
+    if not kwargs:
+        return False, f"mt5.initialize failed: {attach_err}"
 
     if not mt5.initialize(**kwargs):
         err = mt5.last_error()
@@ -210,6 +249,10 @@ def poll_intents() -> dict[str, Any]:
 def ack(intent_id: str, ok: bool, order_id: str | None, note: str) -> None:
     body = {"ok": ok, "mt5OrderId": order_id, "bridgeNote": note}
     r = api("POST", f"/api/broker/mt5/intents/{intent_id}/ack", data=json.dumps(body))
+    perm = missing_permission_server_message(r)
+    if perm is not None:
+        print(perm, file=sys.stderr)
+        return
     if is_sign_in_html(r) or is_sign_in_json(r):
         print(gate_error_message("ack", r), file=sys.stderr)
         return
@@ -284,6 +327,8 @@ def main() -> int:
                 ok, order_id, note = place_market(intent)
                 ack(iid, ok, order_id, note)
                 print(f"intent {iid[:8]}… ok={ok} {note}")
+        except MissingPermissionError as e:
+            print(str(e), file=sys.stderr)
         except requests.HTTPError as e:
             print(f"HTTP error: {e} body={getattr(e.response, 'text', '')}", file=sys.stderr)
         except requests.RequestException as e:
