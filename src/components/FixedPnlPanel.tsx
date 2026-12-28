@@ -10,8 +10,11 @@ import { LOT_JPY_NOTIONAL } from "@/lib/paper/broker";
 import { isUsableMark, zoneAwarePnl, type LevelZone } from "@/lib/paper/pnl";
 import {
   fixedOverviewConsistent,
+  fixedPnlEntryPrice,
+  fixedPnlRowsForTokyoDay,
   fixedPnlSettleMs,
   groupFixedPnlByTokyoDay,
+  isPlausiblePrice,
   isTokyoFxClosedDay,
   parseTokyoDayKey,
   summarizeFixedPnl,
@@ -26,11 +29,14 @@ import {
   mergeFixedPnlRows,
   saveFixedPnlLocal,
 } from "@/lib/pnl/fixed-storage";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type Ref } from "react";
 
 const WEEKDAY_LABELS = ["日", "月", "火", "水", "木", "金", "土"] as const;
 
 const REF_LOTS = 1;
+
+/** History rows shown per group before 「もっと見る」 (totals use every row). */
+const HISTORY_PAGE = 50;
 
 export { FIXED_PNL_FROM_MS };
 
@@ -45,6 +51,8 @@ export type FixedPnlRemoteRow = {
   valuedAt?: number;
   /** First sticky freeze time (ms) — calendar settle day. */
   updatedAt?: number;
+  side?: "long" | "short" | "buy" | "sell";
+  entryPrice?: number;
 };
 
 type Props = {
@@ -138,6 +146,142 @@ function HistorySettleWhen({ item }: { item: FixedPnlOverviewRow }) {
   );
 }
 
+function tokyoParts(ms: number) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Tokyo",
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(ms));
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return { m: get("month"), d: get("day"), hm: `${get("hour")}:${get("minute")}` };
+}
+
+/** HH:mm in Asia/Tokyo; prefixed M/D when not on `day` (YYYY-MM-DD). */
+function formatDayTime(ms: number, day: string) {
+  if (!Number.isFinite(ms)) return "—";
+  const p = tokyoParts(ms);
+  return tokyoDayKey(ms) === day ? p.hm : `${p.m}/${p.d} ${p.hm}`;
+}
+
+function dayTitleJa(day: string) {
+  const p = parseTokyoDayKey(day);
+  if (!p) return day;
+  return `${p.m}月${p.d}日（${WEEKDAY_LABELS[tokyoWeekday(p.y, p.m, p.d)]}）`;
+}
+
+function formatPrice(n: number | null | undefined) {
+  return typeof n === "number" && Number.isFinite(n) ? n.toFixed(3) : "—";
+}
+
+/** One calendar day's settled rows — same rows as that cell's net. */
+function FixedDayDetail({
+  id,
+  ref,
+  day,
+  rows,
+  total,
+  onClose,
+}: {
+  id: string;
+  ref: Ref<HTMLDivElement>;
+  day: string;
+  rows: FixedPnlOverviewRow[];
+  total: FixedPnlDailyTotal | null;
+  onClose: () => void;
+}) {
+  const net = total?.net ?? 0;
+  return (
+    <div
+      id={id}
+      ref={ref}
+      className="pnl__fixed-day"
+      role="region"
+      aria-label={`${dayTitleJa(day)}の決済一覧`}
+    >
+      <div className="pnl__fixed-day-head">
+        <h4 className="pnl__fixed-day-title">
+          {dayTitleJa(day)}の決済
+          <span className="pnl__fixed-day-meta">
+            {rows.length} 件
+            {rows.length > 0 ? (
+              <>
+                {" · 合計 "}
+                <strong className={net > 0 ? "is-up" : net < 0 ? "is-down" : ""}>
+                  {yen(net)}
+                </strong>
+              </>
+            ) : null}
+          </span>
+        </h4>
+        <button
+          type="button"
+          className="pnl__fixed-day-close"
+          aria-label="決済一覧を閉じる"
+          onClick={onClose}
+        >
+          閉じる ×
+        </button>
+      </div>
+      {rows.length === 0 ? (
+        <p className="pnl__fixed-day-empty">この日の決済はありません</p>
+      ) : (
+        <ol className="pnl__fixed-day-list">
+          {rows.map((r) => {
+            const settleMs = fixedPnlSettleMs(r);
+            const entryPrice = fixedPnlEntryPrice(r, LOT_JPY_NOTIONAL, REF_LOTS);
+            const pnlClass = r.pnl > 0 ? " is-up" : r.pnl < 0 ? " is-down" : "";
+            return (
+              <li key={r.key} className="pnl__fixed-day-row">
+                <div className="pnl__fixed-day-row-top">
+                  <span
+                    className={`pnl__fixed-day-side${r.side === "long" ? " is-buy" : r.side === "short" ? " is-sell" : ""}`}
+                  >
+                    {r.side === "long" ? "買" : r.side === "short" ? "売" : "—"}
+                  </span>
+                  <span className="pnl__fixed-day-zone">
+                    {r.zone === "tp" ? "利確" : "損切"}
+                  </span>
+                  <strong className={`pnl__fixed-day-pnl${pnlClass}`}>
+                    {yen(r.pnl)}
+                  </strong>
+                </div>
+                <dl className="pnl__fixed-day-times">
+                  <div>
+                    <dt>エントリー</dt>
+                    <dd>
+                      <time dateTime={new Date(r.when).toISOString()}>
+                        {formatDayTime(r.when, day)}
+                      </time>
+                      <span className="pnl__fixed-day-price">
+                        {formatPrice(entryPrice)}
+                      </span>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>決済</dt>
+                    <dd>
+                      <time dateTime={new Date(settleMs).toISOString()}>
+                        {formatDayTime(settleMs, day)}
+                      </time>
+                      <span className="pnl__fixed-day-price">
+                        {formatPrice(r.exitPrice)}
+                      </span>
+                    </dd>
+                  </div>
+                </dl>
+                <p className="pnl__fixed-day-row-title">{r.title}</p>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </div>
+  );
+}
+
 function zoneLabel(zone: LevelZone) {
   if (zone === "tp") return "利確圏";
   if (zone === "sl") return "損切圏";
@@ -153,6 +297,7 @@ type FixedItem = {
   kind: "signal";
   side: "long" | "short";
   valuedAt: number;
+  entryPrice: number;
 };
 
 /**
@@ -184,6 +329,7 @@ export function FixedPnlPanel({
       side: "long" | "short";
       valuedAt: number;
       updatedAt: number;
+      entryPrice: number;
     }[] | null
   >(null);
   const pendingTimer = useRef<number | null>(null);
@@ -193,6 +339,10 @@ export function FixedPnlPanel({
   const [viewMonth, setViewMonth] = useState<{ y: number; m: number } | null>(
     null,
   );
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const dayDetailId = useId();
+  const dayDetailRef = useRef<HTMLDivElement | null>(null);
+  const [historyLimit, setHistoryLimit] = useState<Record<string, number>>({});
 
   const fromMs = Math.max(FIXED_PNL_FROM_MS, wipeEpoch || 0);
 
@@ -225,6 +375,7 @@ export function FixedPnlPanel({
         kind: "signal",
         side: n.side,
         valuedAt: z.valuedAt,
+        entryPrice: n.entryPrice,
       });
     }
 
@@ -245,6 +396,7 @@ export function FixedPnlPanel({
       side: i.side,
       valuedAt: i.valuedAt,
       updatedAt: liveFreezeAt.current.get(i.key) ?? Date.now(),
+      entryPrice: i.entryPrice,
     }));
     const sig = JSON.stringify(payload);
     if (sig === lastPublish.current) return;
@@ -287,21 +439,37 @@ export function FixedPnlPanel({
     };
   }, []);
 
+  const noticeByKey = useMemo(() => {
+    const map = new Map<string, SignalNotice>();
+    for (const n of notices) map.set(`sig:${n.id}`, n);
+    return map;
+  }, [notices]);
+
   const fixedOverview = useMemo(() => {
     // Sticky: stored freeze wins. Live only fills keys not yet frozen so
     // mark ticks / zone re-entry cannot rewrite 合計 or calendar day nets.
-    const map = new Map<
-      string,
-      {
-        key: string;
-        title: string;
-        when: number;
-        zone: "tp" | "sl";
-        pnl: number;
-        kind: "signal" | "position";
-        settledAt?: number;
-      }
-    >();
+    const map = new Map<string, FixedPnlOverviewRow>();
+    // Display-only detail (side / prices) — never touches yen or settle day.
+    const detailFor = (
+      key: string,
+      side: FixedPnlRemoteRow["side"],
+      entryPrice: number | undefined,
+      exitPrice: number | undefined,
+    ): Pick<FixedPnlOverviewRow, "side" | "entryPrice" | "exitPrice"> => {
+      const n = noticeByKey.get(key);
+      const rowSide =
+        side === "long" || side === "buy"
+          ? "long"
+          : side === "short" || side === "sell"
+            ? "short"
+            : undefined;
+      const entry = isPlausiblePrice(entryPrice) ? entryPrice : n?.entryPrice;
+      return {
+        ...(n?.side ?? rowSide ? { side: n?.side ?? rowSide } : {}),
+        ...(isPlausiblePrice(entry) ? { entryPrice: entry } : {}),
+        ...(isPlausiblePrice(exitPrice) ? { exitPrice } : {}),
+      };
+    };
     for (const r of remoteFixed) {
       // Prefer sticky freeze time; never use mark-price valuedAt as a day key.
       // If updatedAt is missing, leave settledAt unset so overview falls back
@@ -320,6 +488,7 @@ export function FixedPnlPanel({
         pnl: r.pnl,
         kind: r.kind,
         ...(settledAt != null ? { settledAt } : {}),
+        ...detailFor(r.key, r.side, r.entryPrice, r.valuedAt),
       });
     }
     for (const i of liveItems) {
@@ -333,6 +502,7 @@ export function FixedPnlPanel({
         pnl: i.pnl,
         kind: "signal",
         ...(settledAt != null ? { settledAt } : {}),
+        ...detailFor(i.key, i.side, i.entryPrice, i.valuedAt),
       });
     }
     const merged = summarizeFixedPnl([...map.values()], { fromMs });
@@ -343,7 +513,7 @@ export function FixedPnlPanel({
       console.warn("fixedOverview invariant broken", merged);
     }
     return merged;
-  }, [liveItems, remoteFixed, fromMs]);
+  }, [liveItems, remoteFixed, fromMs, noticeByKey]);
 
   const dailyTotals = useMemo(
     () => groupFixedPnlByTokyoDay(fixedOverview.items),
@@ -355,6 +525,18 @@ export function FixedPnlPanel({
     for (const d of dailyTotals) map.set(d.day, d);
     return map;
   }, [dailyTotals]);
+
+  const selectedRows = useMemo(
+    () =>
+      selectedDay ? fixedPnlRowsForTokyoDay(fixedOverview.items, selectedDay) : [],
+    [fixedOverview.items, selectedDay],
+  );
+  const selectedTotal = selectedDay ? dailyByDay.get(selectedDay) ?? null : null;
+
+  useEffect(() => {
+    if (!selectedDay) return;
+    dayDetailRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+  }, [selectedDay]);
 
   const todayKey = tokyoTodayKey();
 
@@ -445,7 +627,7 @@ export function FixedPnlPanel({
         利確圏・損切圏ヒットで円建て固定したお知らせシグナル評価です（一度固定した円は書き換えません。
         参考 {REF_LOTS} lot＝約 {yen(REF_LOTS * LOT_JPY_NOTIONAL)} 想定）。
         2026年11月30日（Asia/Tokyo）以降のシグナルのみ集計します（11/29以前は非表示）。
-        日次合計は下のカレンダー（Asia/Tokyo・決済日／日曜休場）。履歴は各行にエントリー時刻と決済時刻を表示（並びは決済の新しい順）。エントリー日≠決済日の行はカレンダーの決済日に入ります（＋
+        日次合計は下のカレンダー（Asia/Tokyo・決済日／日曜休場）。日付を押すとその日の決済時刻・エントリー時刻をカレンダーの下に表示します。履歴は各行にエントリー時刻と決済時刻を表示（並びは決済の新しい順）。エントリー日≠決済日の行はカレンダーの決済日に入ります（＋
         で開く）。
       </p>
 
@@ -496,9 +678,10 @@ export function FixedPnlPanel({
               type="button"
               className="pnl__fixed-calendar-nav-btn"
               aria-label="前の月"
-              onClick={() =>
-                setViewMonth(shiftMonth(activeMonth.y, activeMonth.m, -1))
-              }
+              onClick={() => {
+                setSelectedDay(null);
+                setViewMonth(shiftMonth(activeMonth.y, activeMonth.m, -1));
+              }}
             >
               ‹
             </button>
@@ -509,17 +692,22 @@ export function FixedPnlPanel({
               type="button"
               className="pnl__fixed-calendar-nav-btn"
               aria-label="次の月"
-              onClick={() =>
-                setViewMonth(shiftMonth(activeMonth.y, activeMonth.m, 1))
-              }
+              onClick={() => {
+                setSelectedDay(null);
+                setViewMonth(shiftMonth(activeMonth.y, activeMonth.m, 1));
+              }}
             >
               ›
             </button>
           </div>
         </div>
-        <div className="pnl__fixed-calendar-grid" role="grid" aria-label="固定仮損益カレンダー">
+        <div
+          className="pnl__fixed-calendar-grid"
+          role="group"
+          aria-label="固定仮損益カレンダー（日付を押すとその日の決済一覧）"
+        >
           {WEEKDAY_LABELS.map((w) => (
-            <div key={w} className="pnl__fixed-calendar-wd" role="columnheader">
+            <div key={w} className="pnl__fixed-calendar-wd" aria-hidden>
               {w}
             </div>
           ))}
@@ -529,7 +717,6 @@ export function FixedPnlPanel({
                 <div
                   key={cell.key}
                   className="pnl__fixed-calendar-cell is-pad"
-                  role="gridcell"
                   aria-hidden
                 />
               );
@@ -544,29 +731,57 @@ export function FixedPnlPanel({
                 : cell.total && cell.total.net < 0
                   ? " is-down"
                   : "";
+            const baseClass = `pnl__fixed-calendar-cell${cell.isToday ? " is-today" : ""}${cell.isWeekend ? " is-weekend" : ""}${cell.total ? " has-data" : ""}`;
+            const amt = netLabel ? (
+              <span className={`pnl__fixed-calendar-amt${netClass}`}>
+                {netLabel}
+              </span>
+            ) : null;
+            if (cell.isWeekend || !cell.dayKey) {
+              return (
+                <div
+                  key={cell.key}
+                  className={baseClass}
+                  aria-label={`${cell.dayNum}日 休場`}
+                >
+                  <span className="pnl__fixed-calendar-daynum">{cell.dayNum}</span>
+                </div>
+              );
+            }
+            const dayKey = cell.dayKey;
+            const selected = selectedDay === dayKey;
             return (
-              <div
+              <button
                 key={cell.key}
-                className={`pnl__fixed-calendar-cell${cell.isToday ? " is-today" : ""}${cell.isWeekend ? " is-weekend" : ""}${cell.total ? " has-data" : ""}`}
-                role="gridcell"
+                type="button"
+                className={`${baseClass} is-tappable${selected ? " is-selected" : ""}`}
+                aria-pressed={selected}
+                aria-controls={selected ? dayDetailId : undefined}
                 aria-label={
-                  cell.isWeekend
-                    ? `${cell.dayNum}日 休場`
-                    : cell.total
-                      ? `${cell.dayNum}日 合計 ${yen(cell.total.net)}`
-                      : `${cell.dayNum}日`
+                  cell.total
+                    ? `${cell.dayNum}日 合計 ${yen(cell.total.net)} ${cell.total.count}件`
+                    : `${cell.dayNum}日`
+                }
+                onClick={() =>
+                  setSelectedDay((cur) => (cur === dayKey ? null : dayKey))
                 }
               >
                 <span className="pnl__fixed-calendar-daynum">{cell.dayNum}</span>
-                {netLabel ? (
-                  <span className={`pnl__fixed-calendar-amt${netClass}`}>
-                    {netLabel}
-                  </span>
-                ) : null}
-              </div>
+                {amt}
+              </button>
             );
           })}
         </div>
+        {selectedDay ? (
+          <FixedDayDetail
+            id={dayDetailId}
+            ref={dayDetailRef}
+            day={selectedDay}
+            rows={selectedRows}
+            total={selectedTotal}
+            onClose={() => setSelectedDay(null)}
+          />
+        ) : null}
         {dailyTotals.length === 0 ? (
           <p className="pnl__fixed-calendar-empty">
             日次の固定はまだありません
@@ -617,7 +832,9 @@ export function FixedPnlPanel({
                       {group.title}
                     </h3>
                     <ul className="pnl__list">
-                      {group.rows.map((item) => (
+                      {group.rows
+                        .slice(0, historyLimit[group.key] ?? HISTORY_PAGE)
+                        .map((item) => (
                         <li key={item.key} className="pnl__row pnl__row--frozen">
                           <div className="pnl__row-top">
                             <span className="pnl__side pnl__side--neutral">
@@ -634,6 +851,24 @@ export function FixedPnlPanel({
                         </li>
                       ))}
                     </ul>
+                    {group.rows.length > (historyLimit[group.key] ?? HISTORY_PAGE) ? (
+                      <button
+                        type="button"
+                        className="pnl__fixed-more"
+                        onClick={() =>
+                          setHistoryLimit((cur) => ({
+                            ...cur,
+                            [group.key]:
+                              (cur[group.key] ?? HISTORY_PAGE) + HISTORY_PAGE,
+                          }))
+                        }
+                      >
+                        もっと見る（残り{" "}
+                        {group.rows.length -
+                          (historyLimit[group.key] ?? HISTORY_PAGE)}{" "}
+                        件）
+                      </button>
+                    ) : null}
                   </li>
                 ) : null,
               )}

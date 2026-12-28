@@ -9,7 +9,7 @@ import {
   upsertFixedPnlSnapshots,
   type FixedPnlSnapshot,
 } from "@/lib/push/fixed-pnl-store";
-import { normalizeFixedPnlYen } from "@/lib/pnl/fixed-overview";
+import { isPlausiblePrice, normalizeFixedPnlYen } from "@/lib/pnl/fixed-overview";
 import { requireAdminToken } from "@/lib/server/auth";
 import { NextResponse } from "next/server";
 
@@ -18,11 +18,13 @@ export const dynamic = "force-dynamic";
 
 const LIMIT = 40;
 const WINDOW_MS = 60_000;
+/** Per-request batch guard; clients chunk larger catch-ups (no history cap). */
+const FIXED_PNL_POST_BATCH_MAX = 200;
 
 function parseRows(raw: unknown): FixedPnlSnapshot[] {
   if (!Array.isArray(raw)) return [];
   const out: FixedPnlSnapshot[] = [];
-  for (const item of raw.slice(0, 40)) {
+  for (const item of raw.slice(0, FIXED_PNL_POST_BATCH_MAX)) {
     if (!item || typeof item !== "object") continue;
     const r = item as Record<string, unknown>;
     if (typeof r.key !== "string" || r.key.length > 200) continue;
@@ -41,6 +43,7 @@ function parseRows(raw: unknown): FixedPnlSnapshot[] {
         ? r.side
         : "long";
     const clientUpdated = Number(r.updatedAt);
+    const entryPrice = Number(r.entryPrice);
     out.push({
       key: r.key,
       title: r.title.slice(0, 240),
@@ -55,6 +58,7 @@ function parseRows(raw: unknown): FixedPnlSnapshot[] {
         Number.isFinite(clientUpdated) && clientUpdated > 0
           ? clientUpdated
           : Date.now(),
+      ...(isPlausiblePrice(entryPrice) ? { entryPrice } : {}),
     });
   }
   return out;

@@ -334,12 +334,64 @@ if (afterBulk.length < 76) {
   throw new Error(`expected ≥76 rows after bulk, got ${afterBulk.length}`);
 }
 
+// No history cap: the former 500-row soft-trim must not evict anything.
+const manyWhen = epoch + 10_000;
+const manyBase = Date.now();
+const MANY = 620;
+for (let start = 0; start < MANY; start += 200) {
+  const batch = Array.from({ length: Math.min(200, MANY - start) }, (_, k) => {
+    const i = start + k;
+    return {
+      key: `sig:smoke-many-${i}`,
+      title: `many ${i}`,
+      when: manyWhen + i,
+      zone: (i % 3 === 0 ? "sl" : "tp") as "tp" | "sl",
+      pnl: i % 3 === 0 ? -600 : 900,
+      kind: "signal" as const,
+      side: "long" as const,
+      valuedAt: 150,
+      updatedAt: manyBase + i,
+    };
+  });
+  const r = await upsertFixedPnlSnapshots(batch);
+  if (r.upserted !== batch.length) {
+    throw new Error(`many batch @${start}: upserted ${r.upserted}/${batch.length}`);
+  }
+}
+const afterMany = await listFixedPnlSnapshots();
+const expectedAll = afterBulk.length + MANY;
+if (afterMany.length !== expectedAll) {
+  throw new Error(`expected all ${expectedAll} rows kept, got ${afterMany.length}`);
+}
+for (const k of ["sig:smoke-many-0", "sig:smoke-bulk-0", "sig:smoke-fixed-fresh"]) {
+  if (!afterMany.some((r) => r.key === k)) {
+    throw new Error(`${k} evicted after ${MANY} more freezes (history must be uncapped)`);
+  }
+}
+const manyOverview = summarizeFixedPnl(
+  afterMany.map((r) => ({ ...r, settledAt: r.updatedAt })),
+);
+if (manyOverview.items.length !== expectedAll || !fixedOverviewConsistent(manyOverview)) {
+  throw new Error(`uncapped overview mismatch: ${manyOverview.items.length}`);
+}
+const manyDays = groupFixedPnlByTokyoDay(manyOverview.items);
+const dayCount = manyDays.reduce((s, d) => s + d.count, 0);
+const dayNet = manyDays.reduce((s, d) => s + d.net, 0);
+const offCalendar = manyOverview.items.filter((r) =>
+  isTokyoFxClosedDay(tokyoDayKey(r.settledAt ?? r.when)),
+);
+const offNet = offCalendar.reduce((s, r) => s + r.pnl, 0);
+if (dayCount + offCalendar.length !== expectedAll || dayNet + offNet !== manyOverview.total) {
+  throw new Error("calendar day totals must cover every uncapped row");
+}
+
 console.log("SMOKE_OK", {
   lot: LOT_JPY_NOTIONAL,
   wipedDeleted: wiped.deleted,
   wipeEpoch: epoch,
   sticky: true,
   retainedBeyond60: afterBulk.length,
+  retainedBeyond500: afterMany.length,
   overview: {
     items: overview.items.length,
     profits: overview.profits.length,

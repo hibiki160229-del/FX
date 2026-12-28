@@ -68,6 +68,7 @@ export function carryForwardFloatingSignals(opts: {
         side: prev.side,
         valuedAt: z.valuedAt,
         updatedAt: now,
+        entryPrice: prev.entryPrice,
       });
       continue;
     }

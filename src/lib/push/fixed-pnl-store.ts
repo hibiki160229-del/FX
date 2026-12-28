@@ -1,11 +1,9 @@
 import { sql } from "@/lib/db";
-import { FIXED_PNL_HISTORY_MAX } from "@/lib/pnl/fixed-constants";
 import {
   isNoticeSideFixedKey,
+  isPlausiblePrice,
   normalizeFixedPnlYen,
 } from "@/lib/pnl/fixed-overview";
-
-export { FIXED_PNL_HISTORY_MAX } from "@/lib/pnl/fixed-constants";
 
 /** Cross-device snapshot of a circle-fixed notice PnL row. */
 export type FixedPnlSnapshot = {
@@ -18,6 +16,8 @@ export type FixedPnlSnapshot = {
   side: "long" | "short" | "buy" | "sell";
   valuedAt: number;
   updatedAt: number;
+  /** Signal entry price (rows frozen before this field existed omit it). */
+  entryPrice?: number;
 };
 
 /** Internal meta row — never shown in 固定仮損益 lists. */
@@ -51,9 +51,11 @@ function parsePayload(raw: unknown): FixedPnlSnapshot | null {
 }
 
 function normalizeSnapshot(row: FixedPnlSnapshot): FixedPnlSnapshot {
+  const { entryPrice, ...rest } = row;
   return {
-    ...row,
+    ...rest,
     pnl: normalizeFixedPnlYen(row.pnl),
+    ...(isPlausiblePrice(entryPrice) ? { entryPrice } : {}),
   };
 }
 
@@ -95,15 +97,15 @@ async function writeWipeEpoch(wipeEpoch: number): Promise<void> {
 
 /**
  * Notice-side frozen rows only (no meta, no legacy 建玉 `pos:`).
- * Integer yen; drops invalid payloads.
+ * Integer yen; drops invalid payloads. Uncapped — every freeze since the
+ * last admin wipe feeds 合計 / 日次カレンダー / 履歴.
  */
 export async function listFixedPnlSnapshots(): Promise<FixedPnlSnapshot[]> {
   const rows = await sql<{ payload: unknown }>(
     `select payload from fixed_pnl_snapshots
      where key <> $1
-     order by updated_at_ms desc
-     limit $2`,
-    [FIXED_PNL_WIPE_META_KEY, FIXED_PNL_HISTORY_MAX * 2],
+     order by updated_at_ms desc`,
+    [FIXED_PNL_WIPE_META_KEY],
   );
   const wipeEpoch = await getFixedPnlWipeEpoch();
   return rows
@@ -112,14 +114,13 @@ export async function listFixedPnlSnapshots(): Promise<FixedPnlSnapshot[]> {
     .filter((n) => isNoticeSideFixedKey(n.key, n.kind))
     .filter((n) => n.when >= wipeEpoch)
     .map(normalizeSnapshot)
-    .sort((a, b) => b.updatedAt - a.updatedAt || b.when - a.when)
-    .slice(0, FIXED_PNL_HISTORY_MAX);
+    .sort((a, b) => b.updatedAt - a.updatedAt || b.when - a.when);
 }
 
 /**
  * Insert-only freeze store: once a notice-side key is frozen, pnl / zone /
  * valuedAt stay sticky. Keepalive and open-desk re-posts cannot rewrite
- * calendar day nets or 合計. Soft-trim only above FIXED_PNL_HISTORY_MAX.
+ * calendar day nets or 合計. Never trims: rows leave only via admin wipe.
  */
 export async function upsertFixedPnlSnapshots(
   incoming: FixedPnlSnapshot[],
@@ -175,19 +176,6 @@ export async function upsertFixedPnlSnapshots(
       [next.key, JSON.stringify(next), next.when, next.updatedAt],
     );
   }
-  // Soft-trim by settle time (updated_at_ms), not notice when_ms — trimming by
-  // notice age was deleting older-signal freezes and rewriting past day nets.
-  await sql(
-    `delete from fixed_pnl_snapshots
-     where key <> $1
-       and key not in (
-         select key from fixed_pnl_snapshots
-         where key <> $1
-         order by updated_at_ms desc
-         limit $2
-       )`,
-    [FIXED_PNL_WIPE_META_KEY, FIXED_PNL_HISTORY_MAX],
-  );
   const list = await listFixedPnlSnapshots();
   return { count: list.length, upserted };
 }

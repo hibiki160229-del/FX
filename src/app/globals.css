@@ -2441,6 +2441,231 @@ a {
   color: rgba(232, 240, 242, 0.42);
 }
 
+button.pnl__fixed-calendar-cell {
+  margin: 0;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+button.pnl__fixed-calendar-cell:hover {
+  background: rgba(14, 40, 52, 0.85);
+}
+
+button.pnl__fixed-calendar-cell:focus-visible {
+  outline: 2px solid rgba(196, 168, 110, 0.7);
+  outline-offset: -2px;
+}
+
+.pnl__fixed-calendar-cell.is-selected,
+.pnl__fixed-calendar-cell.is-selected:hover {
+  background: rgba(196, 168, 110, 0.22);
+  outline: 2px solid rgba(214, 182, 112, 0.95);
+  outline-offset: -2px;
+}
+
+.pnl__fixed-calendar-cell.is-selected .pnl__fixed-calendar-daynum {
+  color: rgba(232, 204, 140, 1);
+  font-weight: 700;
+}
+
+/* 選択日の決済一覧（カレンダー直下） */
+.pnl__fixed-day {
+  margin: 0.55rem 0 0.2rem;
+  padding: 0.55rem 0.6rem 0.4rem;
+  border: 1px solid rgba(214, 182, 112, 0.45);
+  border-radius: 0.3rem;
+  background: rgba(3, 20, 30, 0.6);
+  animation: fadeSlide 0.25s ease-out both;
+  scroll-margin-bottom: 1rem;
+}
+
+.pnl__fixed-day-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+
+.pnl__fixed-day-title {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.55rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: rgba(232, 204, 140, 1);
+}
+
+.pnl__fixed-day-meta {
+  font-size: 0.72rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: rgba(232, 240, 242, 0.6);
+}
+
+.pnl__fixed-day-meta .is-up,
+.pnl__fixed-day-pnl.is-up {
+  color: var(--up);
+}
+
+.pnl__fixed-day-meta .is-down,
+.pnl__fixed-day-pnl.is-down {
+  color: var(--down);
+}
+
+.pnl__fixed-day-close {
+  flex: none;
+  margin: 0;
+  padding: 0.2rem 0.5rem;
+  border: 1px solid rgba(158, 196, 210, 0.22);
+  border-radius: 0.25rem;
+  background: rgba(3, 24, 36, 0.45);
+  color: rgba(232, 240, 242, 0.75);
+  font-size: 0.72rem;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.pnl__fixed-day-close:hover {
+  border-color: rgba(196, 168, 110, 0.45);
+}
+
+.pnl__fixed-day-empty {
+  margin: 0.2rem 0 0.25rem;
+  font-size: 0.75rem;
+  color: rgba(232, 240, 242, 0.45);
+}
+
+.pnl__fixed-day-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pnl__fixed-day-row {
+  padding: 0.45rem 0;
+  border-top: 1px solid rgba(158, 196, 210, 0.1);
+}
+
+.pnl__fixed-day-row:first-child {
+  border-top: 0;
+  padding-top: 0.15rem;
+}
+
+.pnl__fixed-day-row-top {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.pnl__fixed-day-side {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.45rem;
+  height: 1.3rem;
+  border-radius: 0.2rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: rgba(232, 240, 242, 0.08);
+  color: rgba(232, 240, 242, 0.7);
+}
+
+.pnl__fixed-day-side.is-buy {
+  background: rgba(64, 196, 160, 0.16);
+  color: var(--up);
+}
+
+.pnl__fixed-day-side.is-sell {
+  background: rgba(230, 96, 96, 0.16);
+  color: var(--down);
+}
+
+.pnl__fixed-day-zone {
+  font-size: 0.72rem;
+  color: rgba(232, 240, 242, 0.55);
+}
+
+.pnl__fixed-day-pnl {
+  margin-left: auto;
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.pnl__fixed-day-times {
+  margin: 0.3rem 0 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 15rem));
+  gap: 0.2rem 0.75rem;
+}
+
+.pnl__fixed-day-times > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.05rem;
+}
+
+.pnl__fixed-day-times dt {
+  font-size: 0.62rem;
+  letter-spacing: 0.06em;
+  color: rgba(232, 240, 242, 0.42);
+}
+
+.pnl__fixed-day-times dd {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.4rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.pnl__fixed-day-times time {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: rgba(232, 240, 242, 0.9);
+}
+
+.pnl__fixed-day-price {
+  font-size: 0.7rem;
+  color: rgba(232, 240, 242, 0.5);
+}
+
+.pnl__fixed-day-row-title {
+  margin: 0.2rem 0 0;
+  font-size: 0.7rem;
+  line-height: 1.4;
+  color: rgba(232, 240, 242, 0.42);
+}
+
+.pnl__fixed-more {
+  display: block;
+  width: 100%;
+  margin: 0.45rem 0 0;
+  padding: 0.4rem 0.5rem;
+  border: 1px dashed rgba(158, 196, 210, 0.28);
+  border-radius: 0.25rem;
+  background: rgba(3, 24, 36, 0.35);
+  color: rgba(196, 168, 110, 0.9);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.pnl__fixed-more:hover {
+  border-color: rgba(196, 168, 110, 0.5);
+}
+
 @media (max-width: 640px) {
   .pnl__fixed-calendar-cell {
     min-height: 2.7rem;
