@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mocked attach tests: path-only initialize, never login/password/server."""
+"""Mocked attach tests: running OANDA path only, never login/password/server."""
 
 from __future__ import annotations
 
@@ -23,15 +23,19 @@ import bridge  # noqa: E402
 
 
 class FakeMt5:
-    def __init__(self, *, succeed_paths: set[str] | None = None, login: int = 900384829):
+    def __init__(
+        self,
+        *,
+        succeed_paths: set[str] | None = None,
+        login: int = 900384829,
+        fail_error: tuple[int, str] = (-6, "Terminal: Authorization failed"),
+    ):
         self.calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
         self.succeed_paths = succeed_paths
         self.login = login
+        self.fail_error = fail_error
         self.shutdown_calls = 0
-        self._last_error: tuple[int, str] = (
-            -7,
-            "Unsupported authorization mode, OTP or certificate password needed.",
-        )
+        self._last_error = fail_error
 
     def initialize(self, *args: object, **kwargs: object) -> bool:
         self.calls.append((args, kwargs))
@@ -48,7 +52,7 @@ class FakeMt5:
             return True
         if not path and "" in self.succeed_paths:
             return True
-        self._last_error = (-10003, "IPC initialize failed")
+        self._last_error = self.fail_error
         return False
 
     def last_error(self) -> tuple[int, str]:
@@ -68,6 +72,9 @@ class ConnectMt5AttachTests(unittest.TestCase):
         self.terminal.parent.mkdir(parents=True)
         self.terminal.write_bytes(b"")
         self.path = str(self.terminal)
+        self.other = str(Path(self._tmpdir.name) / "MetaTrader 5" / "terminal64.exe")
+        Path(self.other).parent.mkdir(parents=True)
+        Path(self.other).write_bytes(b"")
 
     def tearDown(self) -> None:
         self._tmpdir.cleanup()
@@ -89,37 +96,39 @@ class ConnectMt5AttachTests(unittest.TestCase):
         self.assertTrue(ok, note)
         self.assertIn("ok attach login=900384829", note)
         self.assertIn(self.path, note)
-        self.assertTrue(fake.calls)
-        for args, kwargs in fake.calls:
-            self.assertEqual(kwargs, {})
-            self.assertNotIn("login", kwargs)
-            self.assertNotIn("password", kwargs)
-            self.assertNotIn("server", kwargs)
-            if args:
-                self.assertEqual(args, (self.path,))
+        self.assertEqual(fake.calls, [((self.path,), {})])
+        self.assertEqual(fake.shutdown_calls, 0)
 
-    def test_otp_error_on_path_does_not_fall_back_to_password_login(self) -> None:
+    def test_auth_failed_does_not_initialize_other_installed_terminal(self) -> None:
         fake = FakeMt5(succeed_paths=set())
         self._install(fake)
         with (
-            patch.object(bridge, "running_terminal_exes", return_value=([self.path], True)),
+            patch.object(
+                bridge,
+                "running_terminal_exes",
+                return_value=([self.path, self.other], True),
+            ),
             patch.object(bridge, "configured_terminal_path", return_value=self.path),
             patch.object(bridge, "MT5_PASSWORD", "secret-password"),
             patch.object(bridge, "MT5_LOGIN", "900384829"),
             patch.object(bridge, "MT5_SERVER", "OANDA-Japan-TY3"),
+            patch.object(bridge.time, "sleep", return_value=None),
         ):
             ok, note = bridge.connect_mt5()
         self.assertFalse(ok)
         self.assertIn("mt5 attach failed", note)
-        self.assertIn("MT5_PATH", note)
+        self.assertIn("Authorization failed", note)
         self.assertTrue(fake.calls)
-        for _args, kwargs in fake.calls:
+        for args, kwargs in fake.calls:
             self.assertEqual(kwargs, {})
+            self.assertEqual(args, (self.path,))
+        self.assertGreaterEqual(fake.shutdown_calls, 1)
         joined = " ".join(str(call) for call in fake.calls)
         self.assertNotIn("secret-password", joined)
+        self.assertNotIn(self.other, joined)
         self.assertNotIn("OANDA-Japan-TY3", joined)
 
-    def test_configured_path_is_tried_before_bare_initialize(self) -> None:
+    def test_configured_path_is_tried_when_process_query_fails(self) -> None:
         fake = FakeMt5(succeed_paths={self.path})
         self._install(fake)
         with (
@@ -129,6 +138,18 @@ class ConnectMt5AttachTests(unittest.TestCase):
             ok, note = bridge.connect_mt5()
         self.assertTrue(ok, note)
         self.assertEqual(fake.calls[0], ((self.path,), {}))
+
+    def test_does_not_attach_to_other_broker_when_oanda_is_not_running(self) -> None:
+        fake = FakeMt5(succeed_paths={self.other})
+        self._install(fake)
+        with (
+            patch.object(bridge, "running_terminal_exes", return_value=([self.other], True)),
+            patch.object(bridge, "configured_terminal_path", return_value=""),
+        ):
+            ok, note = bridge.connect_mt5()
+        self.assertFalse(ok)
+        self.assertIn("OANDA MT5 is not running", note)
+        self.assertEqual(fake.calls, [])
 
 
 if __name__ == "__main__":

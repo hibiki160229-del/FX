@@ -61,7 +61,9 @@ MT5_PATH = (
 )
 POLL_SECONDS = max(2, int(os.environ.get("POLL_SECONDS", "5") or "5"))
 HEARTBEAT_SECONDS = max(10, int(os.environ.get("HEARTBEAT_SECONDS", "30") or "30"))
-BRIDGE_VERSION = os.environ.get("BRIDGE_VERSION", "1.0.1").strip()
+BRIDGE_VERSION = os.environ.get("BRIDGE_VERSION", "1.0.2").strip()
+ATTACH_RETRY_SLEEP = 2.0
+ATTACH_RETRY_CODES = {-6, -10001, -10003, -10005}
 
 # OANDA Japan ships a branded terminal. Auto-detect looks for generic
 # MetaTrader 5 and can miss the already-logged-in OANDA window.
@@ -273,32 +275,34 @@ def default_terminal_paths() -> list[str]:
     return found
 
 
-def candidate_terminal_paths(
-    running: list[str] | None = None,
+def _is_oanda_terminal(path: str) -> bool:
+    return "oanda" in path.lower()
+
+
+def attach_terminal_paths(
+    running: list[str],
+    query_ok: bool,
 ) -> list[str]:
-    """Attach order: config path, running OANDA exe, other running exe, install defaults."""
-    ordered: list[str] = []
-    seen: set[str] = set()
+    """Paths that may be attached. Never include a terminal that is not running
+    when the process list is known: initialize(path) launches a second terminal
+    and that launch can break the already-logged-in OANDA session.
+    """
+    configured = configured_terminal_path()
+    running_keys = {_norm_path(p) for p in running}
 
-    def add(path: str) -> None:
+    if query_ok and running:
+        if configured and _norm_path(configured) in running_keys:
+            return [configured]
+        oanda = [p for p in running if _is_oanda_terminal(p)]
+        return oanda
+
+    # Process query failed. Try one OANDA path only. Do not walk every
+    # installed MetaTrader 5; that starts another broker terminal.
+    for path in (configured, *OANDA_TERMINAL_CANDIDATES, *default_terminal_paths()):
         cleaned = path.strip().strip('"')
-        if not cleaned:
-            return
-        key = _norm_path(cleaned)
-        if key in seen:
-            return
-        seen.add(key)
-        ordered.append(cleaned)
-
-    add(configured_terminal_path())
-    running_paths = list(running) if running is not None else running_terminal_exes()[0]
-    oanda = [p for p in running_paths if "oanda" in p.lower()]
-    other = [p for p in running_paths if p not in oanda]
-    for path in oanda + other:
-        add(path)
-    for path in default_terminal_paths():
-        add(path)
-    return ordered
+        if cleaned and _is_oanda_terminal(cleaned) and Path(cleaned).is_file():
+            return [cleaned]
+    return []
 
 
 def _logged_in_note(mt5: Any, path: str | None) -> tuple[bool, str]:
@@ -317,58 +321,75 @@ def _logged_in_note(mt5: Any, path: str | None) -> tuple[bool, str]:
     return True, note
 
 
+def _shutdown_mt5(mt5: Any) -> None:
+    try:
+        mt5.shutdown()
+    except Exception:
+        pass
+
+
+def _error_code(err: object) -> int | None:
+    if isinstance(err, tuple) and err:
+        try:
+            return int(err[0])
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _attach_running_path(mt5: Any, path: str) -> tuple[bool, str, int | None]:
+    """Attach with path only. Always shutdown after a failed attempt."""
+    if mt5.initialize(path):
+        ok, note = _logged_in_note(mt5, path)
+        if ok:
+            return True, note, None
+        _shutdown_mt5(mt5)
+        return False, note, None
+    err = mt5.last_error()
+    _shutdown_mt5(mt5)
+    return False, f"initialize(path={path}) failed: {err}", _error_code(err)
+
+
 def connect_mt5() -> tuple[bool, str]:
     try:
         import MetaTrader5 as mt5  # type: ignore
     except ImportError:
         return False, "MetaTrader5 package missing (Windows + pip install MetaTrader5)"
 
-    # Reuse the already-logged-in GUI session. Do not pass login/password/server:
-    # MetaTrader5 then authorizes with the saved password, and this OANDA live
-    # account returns (-7, 'Unsupported authorization mode, OTP or certificate
-    # password needed.'). PR #119 still did that on fallback because MT5_SERVER
-    # always has a default, and it printed only the fallback error.
+    # Reuse the already-logged-in GUI session. Do not pass login/password/server.
+    # After a prior success, later runs returned (-6, 'Terminal: Authorization
+    # failed') on the OANDA path, then this function still called initialize on
+    # C:\Program Files\MetaTrader 5\terminal64.exe and bare initialize(). Those
+    # extra calls launch or wait on another terminal (IPC timeout) and can leave
+    # the OANDA session unauthorized for the next start.
     running, query_ok = running_terminal_exes()
-    configured = configured_terminal_path()
-    if sys.platform == "win32" and query_ok and not running and not configured:
+    paths = attach_terminal_paths(running, query_ok)
+    if not paths:
+        running_note = ", ".join(running) if running else "none"
         return False, (
-            "OANDA MT5 is not running. Start terminal64.exe, log in with OTP, "
-            "then rerun. Python will not re-login."
+            "OANDA MT5 is not running. Start only "
+            r"C:\Program Files\OANDA MetaTrader 5\terminal64.exe, "
+            "log in with OTP, close other MT5 terminals, then rerun. "
+            f"Running terminals: {running_note}. Python will not re-login."
         )
 
     attempts: list[str] = []
-    running_keys = {_norm_path(p) for p in running}
-    configured_key = _norm_path(configured) if configured else ""
-    for path in candidate_terminal_paths(running):
-        key = _norm_path(path)
-        if Path(path).is_file() or key in running_keys or key == configured_key:
-            if mt5.initialize(path):
-                ok, note = _logged_in_note(mt5, path)
-                if ok:
-                    return True, note
-                attempts.append(note)
-                mt5.shutdown()
-                continue
-            attempts.append(f"initialize(path={path}) failed: {mt5.last_error()}")
-            continue
-        attempts.append(f"skip missing path={path}")
-
-    # Last attach-only try. Still no credentials. Bare initialize() can miss
-    # the OANDA-branded terminal or start another instance that re-authorizes.
-    if mt5.initialize():
-        ok, note = _logged_in_note(mt5, None)
-        if ok:
-            return True, note
-        attempts.append(note)
-        mt5.shutdown()
-    else:
-        attempts.append(f"initialize() failed: {mt5.last_error()}")
+    for path in paths:
+        for attempt in range(2):
+            ok, note, code = _attach_running_path(mt5, path)
+            if ok:
+                return True, note
+            attempts.append(note if attempt == 0 else f"retry: {note}")
+            if code not in ATTACH_RETRY_CODES or attempt == 1:
+                break
+            time.sleep(ATTACH_RETRY_SLEEP)
 
     detail = "; ".join(attempts) if attempts else "no terminal path found"
     hint = (
-        "Set MT5_PATH to the running terminal64.exe "
-        r"(OANDA default: C:\Program Files\OANDA MetaTrader 5\terminal64.exe). "
-        "Keep the GUI logged in. This bridge does not send login/password."
+        "Keep only the logged-in OANDA MT5 open. Close other MT5 terminals and "
+        "any leftover python bridge. If -6 continues, restart OANDA MT5, log in "
+        "with OTP, confirm the bottom-right connection is green, then rerun. "
+        "This bridge does not send login/password."
     )
     return False, f"mt5 attach failed: {detail}. {hint}"
 
@@ -470,9 +491,15 @@ def main() -> int:
     print(f"mt5: connected={mt5_ok} ({mt5_note})")
 
     last_hb = 0.0
+    last_mt5_try = time.time()
     while True:
         now = time.time()
         try:
+            if not mt5_ok and now - last_mt5_try >= HEARTBEAT_SECONDS:
+                mt5_ok, mt5_note = connect_mt5()
+                last_mt5_try = now
+                print(f"mt5: connected={mt5_ok} ({mt5_note})")
+
             if now - last_hb >= HEARTBEAT_SECONDS:
                 hb = send_heartbeat(mt5_ok, mt5_note if mt5_ok else f"待機: {mt5_note}")
                 last_hb = now
