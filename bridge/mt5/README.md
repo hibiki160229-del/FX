@@ -14,7 +14,16 @@ OANDA JP の **MT5標準API**（東京 TY3・スタンダードプラン）へ�
 4. クラウド App Secrets に `MT5_BRIDGE_TOKEN`（長いランダム文字列）を設定し、**同じ値**をこのブリッジにも設定
 5. アプリが **Private** のままなら、オーナー本人の Cursor API キー／アプリ開放トークンを、keepalive と同じヘッダーで渡す（下の「Private ゲート」）
 
-ブリッジの `connect_mt5` は、まず資格情報なしの `mt5.initialize()` で **すでに起動・ログイン済みのターミナルに接続**します。これが失敗したときだけ、`config.env` の login / password / server で再試行します。OTP や証明書パスワードが必要な口座では、先に login/password/server を渡すと `(-7, 'Unsupported authorization mode, OTP or certificate password needed.')` になります。MT5 側でログインを済ませてからブリッジを起動してください。
+OANDA の本番 MT5 はログインのたびに OTP が必要です。Python の `MetaTrader5` は OTP を渡せないので、**GUI でログイン済みのターミナルに接続するだけ**にします。`login` / `password` / `server` は `mt5.initialize` に渡しません。渡すと `(-7, 'Unsupported authorization mode, OTP or certificate password needed.')` になります。
+
+`#119` のあとでも同じ -7 が出た理由:
+
+1. `connect_mt5` は資格情報なしの `mt5.initialize()` のあと、失敗すると login / password / server で再試行していた。`MT5_SERVER` には常に既定値があるので、この再試行は必ず走る。表示されるエラーは再試行側の -7 だけで、最初の接続エラーは消える。
+2. 引数なしの `initialize()` は汎用の MetaTrader 5 を探す。OANDA 版の既定場所は `C:\Program Files\OANDA MetaTrader 5\terminal64.exe` で、起動中のログイン済みウィンドウに付かないことがある。公式仕様では login を省略しても「最後の口座」と端末に保存されたパスワードで認可する。本番口座ではそれが OTP なしの再ログインになり、-7 になり得る。
+
+そのためブリッジは、起動中の `terminal64.exe`（なければ `MT5_PATH`、なければ OANDA の既定パス）へ **パスだけ**渡して接続します。再ログインはしません。
+
+パスの調べ方: デスクトップの MT5 アイコンを右クリック → 「ファイルの場所を開く」→ そのフォルダの `terminal64.exe`。
 
 ## セットアップ
 
@@ -33,13 +42,14 @@ notepad config.env
 ENMYAKU_BASE_URL=https://enmyaku.apps.grok.bot
 MT5_BRIDGE_TOKEN=（App Secrets と同じ）
 ENMYAKU_APP_TOKEN=（オーナーの Cursor API キー。keepalive と同じ値）
-MT5_LOGIN=（MT5 ログイン番号）
-MT5_PASSWORD=（MT5 パスワード・ローカルのみ）
-MT5_SERVER=OANDA-Japan-TY3
+MT5_LOGIN=（MT5 ログイン番号。接続確認用。initialize には渡さない）
+MT5_PASSWORD=（使わない。OTP 口座では Python から再ログインしない）
+MT5_SERVER=OANDA-Japan MT5 Live
+MT5_PATH=C:\Program Files\OANDA MetaTrader 5\terminal64.exe
 POLL_SECONDS=5
 ```
 
-パスワードと `ENMYAKU_APP_TOKEN` は **ローカルの config.env のみ**。リポジトリやチャットに貼らないでください。値はログにも出しません。
+パスワードと `ENMYAKU_APP_TOKEN` は **ローカルの config.env のみ**。リポジトリやチャットに貼らないでください。値はログにも出しません。`MT5_PATH` が違う場所なら、起動中ターミナルの `terminal64.exe` に合わせてください。
 
 ## Private ゲート（keepalive と同じ）
 
@@ -59,12 +69,17 @@ This API key does not have the Open apps permission. Create a key from the app's
 
 ## 起動
 
-MT5 を起動し、**すでにログインした状態**で:
+MT5 を起動し、**すでにログインした状態**で（口座番号と `OANDA-Japan MT5 Live` が見えていること）:
 
 ```bat
+cd C:\Users\hibiki\FX
+git pull
+cd bridge\mt5
 .venv\Scripts\activate
 python bridge.py
 ```
+
+成功時の先頭付近は `mt5: connected=True (ok attach login=… server=… path=…)` です。`connected=False` のときは、ログの `initialize(path=...)` と `MT5_PATH` を確認してください。Python は再ログインしません。
 
 心拍がクラウドの「本口座設定 → MT5 ブリッジ」に反映されます。hard-off 中は注文を出さず、心拍と空ポーリングのみです。
 
