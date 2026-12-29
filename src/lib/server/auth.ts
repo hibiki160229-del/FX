@@ -1,4 +1,8 @@
 import { getIdentity } from "../../../cursor/identity";
+import {
+  deskSessionCookieValid,
+  readCookieHeader,
+} from "./desk-session";
 
 export type AdminAuthResult = {
   ok: boolean;
@@ -8,7 +12,7 @@ export type AdminAuthResult = {
 export type DeskAuthResult = {
   ok: boolean;
   reason?: string;
-  via?: "admin_token" | "identity";
+  via?: "admin_token" | "identity" | "desk_password";
 };
 
 /**
@@ -85,9 +89,11 @@ export async function requirePrivilegedAccess(
  * - dedicated ENMYAKU_* / ANALYSIS_ADMIN token (keepalive / scripts)
  * - verified Cursor identity (signed-in owner UI on private/team; owner API
  *   key when the platform issues one)
+ * - httpOnly desk session cookie after server-side DESK_PASSWORD unlock
  *
  * Fails closed for unauthenticated strangers. Does not accept
- * CURSOR_API_KEY as the app admin secret, and does not add an app password.
+ * CURSOR_API_KEY as the app admin secret. Keepalive and MT5 do not use the
+ * browser password.
  */
 export async function requireDeskAccess(req: Request): Promise<DeskAuthResult> {
   const admin = requireAdminToken(req);
@@ -98,6 +104,10 @@ export async function requireDeskAccess(req: Request): Promise<DeskAuthResult> {
   const identity = await getIdentity(req);
   if (identity.verified) {
     return { ok: true, reason: "identity", via: "identity" };
+  }
+
+  if (await deskSessionCookieValid(readCookieHeader(req))) {
+    return { ok: true, reason: "desk_password", via: "desk_password" };
   }
 
   return {

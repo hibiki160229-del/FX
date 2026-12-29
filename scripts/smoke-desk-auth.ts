@@ -14,6 +14,11 @@ import {
   requireDeskAccess,
   requirePrivilegedAccess,
 } from "../src/lib/server/auth";
+import {
+  DESK_SESSION_COOKIE,
+  deskPasswordMatches,
+  mintDeskSessionCookieValue,
+} from "../src/lib/server/desk-session";
 
 function req(headers?: Record<string, string>): Request {
   return new Request("http://enmyaku.local/api/signals/recent", {
@@ -59,6 +64,22 @@ async function main() {
   // Simulated Cursor identity must not open desk routes once CURSOR_APP_ID is set.
   const simulatedBlocked = await requireDeskAccess(req());
   assert.equal(simulatedBlocked.ok, false);
+
+  process.env.DESK_PASSWORD = process.env.DESK_PASSWORD || "smoke-desk";
+  assert.equal(deskPasswordMatches("wrong"), false);
+  assert.equal(deskPasswordMatches(process.env.DESK_PASSWORD), true);
+
+  const cookie = await mintDeskSessionCookieValue();
+  const withCookie = await requireDeskAccess(
+    req({ cookie: `${DESK_SESSION_COOKIE}=${cookie}` }),
+  );
+  assert.equal(withCookie.ok, true);
+  assert.equal(withCookie.via, "desk_password");
+
+  const forged = await requireDeskAccess(
+    req({ cookie: `${DESK_SESSION_COOKIE}=1.abc.deadbeef` }),
+  );
+  assert.equal(forged.ok, false);
 
   console.log("smoke-desk-auth: ok");
 }

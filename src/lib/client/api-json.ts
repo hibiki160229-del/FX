@@ -30,6 +30,9 @@ export async function fetchApiJson<T>(
     if (ctype.includes("text/html")) {
       return { ok: false, reason: "auth_required" };
     }
+    if (res.status === 401 || res.status === 403) {
+      return { ok: false, reason: "auth_required" };
+    }
     if (!res.ok) {
       return { ok: false, reason: "http_error" };
     }
