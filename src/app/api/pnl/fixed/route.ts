@@ -10,7 +10,11 @@ import {
   type FixedPnlSnapshot,
 } from "@/lib/push/fixed-pnl-store";
 import { isPlausiblePrice, normalizeFixedPnlYen } from "@/lib/pnl/fixed-overview";
-import { requireAdminToken } from "@/lib/server/auth";
+import {
+  deskUnauthorizedBody,
+  requireAdminToken,
+  requireDeskAccess,
+} from "@/lib/server/auth";
 import { NextResponse } from "next/server";
 
 export const runtime = "nodejs";
@@ -65,7 +69,11 @@ function parseRows(raw: unknown): FixedPnlSnapshot[] {
 }
 
 /** Phone/PC share frozen 固定仮損益 rows (yen) — localStorage alone is per-device. */
-export async function GET() {
+export async function GET(req: Request) {
+  const auth = await requireDeskAccess(req);
+  if (!auth.ok) {
+    return NextResponse.json(deskUnauthorizedBody(auth), { status: 401 });
+  }
   const [items, wipeEpoch] = await Promise.all([
     listFixedPnlSnapshots(),
     getFixedPnlWipeEpoch(),
@@ -86,6 +94,10 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const auth = await requireDeskAccess(req);
+  if (!auth.ok) {
+    return NextResponse.json(deskUnauthorizedBody(auth), { status: 401 });
+  }
   try {
     const rl = takeRateLimit(
       `fixed-pnl:${clientKeyFromRequest(req)}`,

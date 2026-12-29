@@ -7,6 +7,7 @@ import {
   putServerPaper,
   sanitizePaperState,
 } from "@/lib/paper";
+import { deskUnauthorizedBody, requireDeskAccess } from "@/lib/server/auth";
 import { NextResponse } from "next/server";
 
 export const runtime = "nodejs";
@@ -16,7 +17,11 @@ const LIMIT = 60;
 const WINDOW_MS = 60_000;
 
 /** Durable virtual account (shared across PC/phone; survives closed tabs). */
-export async function GET() {
+export async function GET(req: Request) {
+  const auth = await requireDeskAccess(req);
+  if (!auth.ok) {
+    return NextResponse.json(deskUnauthorizedBody(auth), { status: 401 });
+  }
   const paper = await loadServerPaper();
   return NextResponse.json({ paper, asOf: Date.now() });
 }
@@ -26,6 +31,10 @@ export async function GET() {
  * Rejects stale payloads so an idle localStorage shell cannot wipe server fills.
  */
 export async function PUT(req: Request) {
+  const auth = await requireDeskAccess(req);
+  if (!auth.ok) {
+    return NextResponse.json(deskUnauthorizedBody(auth), { status: 401 });
+  }
   try {
     const rl = takeRateLimit(
       `paper-put:${clientKeyFromRequest(req)}`,

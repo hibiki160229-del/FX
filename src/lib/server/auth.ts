@@ -1,6 +1,14 @@
+import { getIdentity } from "../../../cursor/identity";
+
 export type AdminAuthResult = {
   ok: boolean;
   reason?: string;
+};
+
+export type DeskAuthResult = {
+  ok: boolean;
+  reason?: string;
+  via?: "admin_token" | "identity";
 };
 
 /**
@@ -69,4 +77,41 @@ export async function requirePrivilegedAccess(
   req: Request,
 ): Promise<AdminAuthResult> {
   return requireAdminToken(req);
+}
+
+/**
+ * Shared desk state (notices, PnL, rules, paper, broker mode/status, push
+ * subscribe). Allows:
+ * - dedicated ENMYAKU_* / ANALYSIS_ADMIN token (keepalive / scripts)
+ * - verified Cursor identity (signed-in owner UI on private/team; owner API
+ *   key when the platform issues one)
+ *
+ * Fails closed for unauthenticated strangers. Does not accept
+ * CURSOR_API_KEY as the app admin secret, and does not add an app password.
+ */
+export async function requireDeskAccess(req: Request): Promise<DeskAuthResult> {
+  const admin = requireAdminToken(req);
+  if (admin.ok) {
+    return { ok: true, reason: admin.reason, via: "admin_token" };
+  }
+
+  const identity = await getIdentity(req);
+  if (identity.verified) {
+    return { ok: true, reason: "identity", via: "identity" };
+  }
+
+  return {
+    ok: false,
+    reason: identity.reason ?? admin.reason ?? "unauthorized",
+  };
+}
+
+export function deskUnauthorizedBody(auth: DeskAuthResult): {
+  error: string;
+  reason?: string;
+} {
+  return {
+    error: "owner authorization required",
+    ...(auth.reason ? { reason: auth.reason } : {}),
+  };
 }

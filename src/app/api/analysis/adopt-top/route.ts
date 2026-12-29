@@ -10,6 +10,7 @@ import {
   setActiveRuleSet,
 } from "@/lib/analysis/server-store";
 import { promoteCandidates } from "@/lib/analysis/storage";
+import { deskUnauthorizedBody, requireDeskAccess } from "@/lib/server/auth";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -23,6 +24,10 @@ const WINDOW_MS = 60_000;
  * and persists so closed-app / always-on keep the stickies.
  */
 export async function POST(req: Request) {
+  const auth = await requireDeskAccess(req);
+  if (!auth.ok) {
+    return NextResponse.json(deskUnauthorizedBody(auth), { status: 401 });
+  }
   try {
     const rl = takeRateLimit(
       `analysis-adopt-top:${clientKeyFromRequest(req)}`,

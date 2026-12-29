@@ -107,11 +107,16 @@ jobs:
               echo "::error::CURSOR_API_KEY missing — cannot open private app gate for dump"
               exit 1
             fi
+            dump_args=(
+              -sS -o /tmp/fixed.json -w "%{http_code}"
+              -H "Accept: application/json"
+              -H "x-cursor-app-token: ${GATE}"
+            )
+            if [ -n "${ADMIN}" ]; then
+              dump_args+=(-H "x-enmyaku-admin-token: ${ADMIN}")
+            fi
             code="$(
-              curl -sS -o /tmp/fixed.json -w "%{http_code}" \
-                -H "Accept: application/json" \
-                -H "x-cursor-app-token: ${GATE}" \
-                "${APP_URL}/api/pnl/fixed"
+              curl "${dump_args[@]}" "${APP_URL}/api/pnl/fixed"
             )"
             echo "GET /api/pnl/fixed HTTP ${code}"
             if [ "${code}" != "200" ]; then

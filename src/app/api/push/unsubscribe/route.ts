@@ -3,6 +3,7 @@ import {
   takeRateLimit,
 } from "@/lib/analysis/rate-limit";
 import { isAllowedPushEndpoint, removePushSubscription } from "@/lib/push";
+import { deskUnauthorizedBody, requireDeskAccess } from "@/lib/server/auth";
 import { NextResponse } from "next/server";
 
 export const runtime = "nodejs";
@@ -12,6 +13,10 @@ const UNSUB_LIMIT = 40;
 const UNSUB_WINDOW_MS = 60_000;
 
 export async function POST(req: Request) {
+  const auth = await requireDeskAccess(req);
+  if (!auth.ok) {
+    return NextResponse.json(deskUnauthorizedBody(auth), { status: 401 });
+  }
   try {
     const rl = takeRateLimit(
       `push-unsub:${clientKeyFromRequest(req)}`,

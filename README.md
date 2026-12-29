@@ -137,7 +137,9 @@ curl -H "x-cursor-app-token: $CURSOR_API_KEY" \
   https://enmyaku.apps.grok.bot/api/signals/tick
 ```
 
-Privileged routes (`/api/analyze`, `/api/analysis/tick`, `/api/signals/tick`, `/api/signals/notice`) **always** require a dedicated `ENMYAKU_ADMIN_TOKEN` / `ENMYAKU_KEEPALIVE_TOKEN` / `ANALYSIS_ADMIN_TOKEN` on the request (`x-enmyaku-admin-token`). Cursor identity alone is not enough. They fail closed when no dedicated secret is configured or the header is missing/wrong. `CURSOR_API_KEY` opens the private-app gate only (`x-cursor-app-token`) — it is not accepted as the app admin secret.
+Privileged tick routes (`/api/analyze`, `/api/analysis/tick`, `/api/signals/tick`, `DELETE /api/pnl/fixed`) **always** require a dedicated `ENMYAKU_ADMIN_TOKEN` / `ENMYAKU_KEEPALIVE_TOKEN` / `ANALYSIS_ADMIN_TOKEN` on the request (`x-enmyaku-admin-token`). Cursor identity alone is not enough. They fail closed when no dedicated secret is configured or the header is missing/wrong. `CURSOR_API_KEY` opens the private-app gate only (`x-cursor-app-token`) — it is not accepted as the app admin secret.
+
+Desk read/write routes (notices, PnL, rules, paper, broker mode/status, push subscribe) require either that same dedicated admin/keepalive token **or** a verified Cursor identity (signed-in owner UI). Unauthenticated strangers cannot read or change shared trading state, cannot send push alerts, and cannot trigger OANDA status probes. MT5 bridge routes keep `MT5_BRIDGE_TOKEN`. No app password is added.
 
 ### セットアップ（推奨・キー不要）
 
