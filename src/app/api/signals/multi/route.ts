@@ -15,6 +15,7 @@ import {
   intervalBarSeconds,
 } from "@/lib/realtime/apply-live-mark";
 import { collectMultiTfHints } from "@/lib/signals";
+import { deskUnauthorizedBody, requireDeskAccess } from "@/lib/server/auth";
 import type { SignalHint } from "@/lib/types";
 import { NextResponse } from "next/server";
 
@@ -23,6 +24,10 @@ export const dynamic = "force-dynamic";
 
 /** Read-only multi-TF desk/HOLD signals for the live desk UI. */
 export async function GET(req: Request) {
+  const auth = await requireDeskAccess(req);
+  if (!auth.ok) {
+    return NextResponse.json(deskUnauthorizedBody(auth), { status: 401 });
+  }
   const key = `signals-multi:${clientKeyFromRequest(req)}`;
   // Client polls ~1/min; allow brief multi-tab overlap without 429.
   const rl = takeRateLimit(key, 60, 60_000);

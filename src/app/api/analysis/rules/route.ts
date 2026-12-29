@@ -8,6 +8,7 @@ import {
   setActiveRuleSet,
 } from "@/lib/analysis/server-store";
 import { isRuleSet } from "@/lib/analysis/storage";
+import { deskUnauthorizedBody, requireDeskAccess } from "@/lib/server/auth";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -22,6 +23,10 @@ const WINDOW_MS = 60_000;
  * localStorage on the open desk.
  */
 export async function PUT(req: Request) {
+  const auth = await requireDeskAccess(req);
+  if (!auth.ok) {
+    return NextResponse.json(deskUnauthorizedBody(auth), { status: 401 });
+  }
   try {
     const rl = takeRateLimit(
       `analysis-rules:${clientKeyFromRequest(req)}`,
@@ -60,7 +65,11 @@ export async function PUT(req: Request) {
   }
 }
 
-export async function GET() {
+export async function GET(req: Request) {
+  const auth = await requireDeskAccess(req);
+  if (!auth.ok) {
+    return NextResponse.json(deskUnauthorizedBody(auth), { status: 401 });
+  }
   await ensureAnalysisStoreHydrated();
   const snapshot = getLoopSnapshot();
   return NextResponse.json({

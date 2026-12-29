@@ -1,3 +1,4 @@
+import { DeskGate } from "@/components/DeskGate";
 import { HeroChartBackground } from "@/components/HeroChartBackground";
 import { TradingDesk } from "@/components/TradingDesk";
 import { fetchUsdJpyOhlcv } from "@/lib/data/fetch-ohlcv";
@@ -56,7 +57,9 @@ export default async function Home() {
       </section>
 
       <section id="desk" className="workspace">
-        <TradingDesk initial={deskInitial} />
+        <DeskGate>
+          <TradingDesk initial={deskInitial} />
+        </DeskGate>
       </section>
 
       <footer className="footer">

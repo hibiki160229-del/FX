@@ -9,6 +9,7 @@ import {
   sendPushToAll,
   upsertServerNotices,
 } from "@/lib/push";
+import { deskUnauthorizedBody, requireDeskAccess } from "@/lib/server/auth";
 import { NextResponse } from "next/server";
 
 export const runtime = "nodejs";
@@ -136,15 +137,18 @@ function parseSyncNotice(raw: unknown): SyncNotice | null {
  * PC desk announces → persist server お知らせ + Web Push so phone NoticeFeed
  * / push receive the same event (localStorage alone is per-device).
  *
- * Auth: private/team Cursor gate already restricts who can hit the app.
- * Requiring ENMYAKU_* admin here made EntryAlerts localStorage-only — the
- * root "notices only when app open" bug — while closed keepalive wrote a
- * divergent server path. Rate limits still apply.
+ * Auth: signed-in owner identity, or dedicated ENMYAKU_* / keepalive token.
+ * Unauthenticated strangers cannot persist notices or fan out Web Push.
+ * Rate limits still apply.
  *
  * Also accepts `{ alerts, syncOnly: true }` to upload an existing PC feed
  * without firing push (catch-up after deploy / first phone open).
  */
 export async function POST(req: Request) {
+  const auth = await requireDeskAccess(req);
+  if (!auth.ok) {
+    return NextResponse.json(deskUnauthorizedBody(auth), { status: 401 });
+  }
   try {
     const body = (await req.json()) as {
       alert?: unknown;

@@ -6,6 +6,7 @@ import {
   upsertPushSubscription,
   type StoredPushSubscription,
 } from "@/lib/push";
+import { deskUnauthorizedBody, requireDeskAccess } from "@/lib/server/auth";
 import { NextResponse } from "next/server";
 
 export const runtime = "nodejs";
@@ -16,6 +17,10 @@ const SUBSCRIBE_LIMIT = 20;
 const SUBSCRIBE_WINDOW_MS = 60_000;
 
 export async function POST(req: Request) {
+  const auth = await requireDeskAccess(req);
+  if (!auth.ok) {
+    return NextResponse.json(deskUnauthorizedBody(auth), { status: 401 });
+  }
   try {
     const rl = takeRateLimit(
       `push-sub:${clientKeyFromRequest(req)}`,

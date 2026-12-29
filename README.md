@@ -88,6 +88,8 @@ OANDA JP の **REST** は Gold＋プロ＋NY残高¥25万が必要です。Gold 
 | `GET`/`PUT /api/paper` | レガシー耐久ペーパー口座（UI 非表示・新規自動発注なし） |
 | `GET /api/broker/status` | 有効口座＋MT5ブリッジ状態（読み取り・`ordersEnabled: false`） |
 | `GET`/`PUT /api/broker/mode` | 耐久な口座モード切替（自動売買はオンにしない） |
+| `GET /api/desk/session` | デスク UI が解除済みか |
+| `POST /api/desk/unlock` | `DESK_PASSWORD` をサーバーで照合し、httpOnly Cookie を発行 |
 | `POST /api/broker/mt5/heartbeat` | ブリッジ心拍（`MT5_BRIDGE_TOKEN`） |
 | `GET /api/broker/mt5/intents` | ブリッジがインテントを claim（hard-off 時は空） |
 | `POST /api/broker/mt5/intents/[id]/ack` | 発注結果の ack/fail |
@@ -137,7 +139,9 @@ curl -H "x-cursor-app-token: $CURSOR_API_KEY" \
   https://enmyaku.apps.grok.bot/api/signals/tick
 ```
 
-Privileged routes (`/api/analyze`, `/api/analysis/tick`, `/api/signals/tick`, `/api/signals/notice`) **always** require a dedicated `ENMYAKU_ADMIN_TOKEN` / `ENMYAKU_KEEPALIVE_TOKEN` / `ANALYSIS_ADMIN_TOKEN` on the request (`x-enmyaku-admin-token`). Cursor identity alone is not enough. They fail closed when no dedicated secret is configured or the header is missing/wrong. `CURSOR_API_KEY` opens the private-app gate only (`x-cursor-app-token`) — it is not accepted as the app admin secret.
+Privileged tick routes (`/api/analyze`, `/api/analysis/tick`, `/api/signals/tick`, `DELETE /api/pnl/fixed`) **always** require a dedicated `ENMYAKU_ADMIN_TOKEN` / `ENMYAKU_KEEPALIVE_TOKEN` / `ANALYSIS_ADMIN_TOKEN` on the request (`x-enmyaku-admin-token`). Cursor identity alone is not enough. They fail closed when no dedicated secret is configured or the header is missing/wrong. `CURSOR_API_KEY` opens the private-app gate only (`x-cursor-app-token`) — it is not accepted as the app admin secret.
+
+Desk read/write routes (notices, PnL, rules, paper, broker mode/status, push subscribe) require one of: that same dedicated admin/keepalive token, a verified Cursor identity (signed-in owner UI on private/team), or an httpOnly desk session cookie after `POST /api/desk/unlock`. The unlock route checks `DESK_PASSWORD` (App Secret) on the server only. Unauthenticated strangers cannot read or change shared trading state, cannot send push alerts, and cannot trigger OANDA status probes. MT5 bridge routes keep `MT5_BRIDGE_TOKEN` and do not use the browser password.
 
 ### セットアップ（推奨・キー不要）
 

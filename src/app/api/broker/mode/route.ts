@@ -11,6 +11,7 @@ import {
   probeLiveBrokerStatus,
   saveBrokerAccountMode,
 } from "@/lib/broker";
+import { deskUnauthorizedBody, requireDeskAccess } from "@/lib/server/auth";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -23,6 +24,10 @@ const PUT_WINDOW_MS = 60_000;
  * GET /api/broker/mode — durable demo|live selection (no probe).
  */
 export async function GET(request: Request) {
+  const auth = await requireDeskAccess(request);
+  if (!auth.ok) {
+    return NextResponse.json(deskUnauthorizedBody(auth), { status: 401 });
+  }
   const key = `broker-mode-get:${clientKeyFromRequest(request)}`;
   const rl = takeRateLimit(
     key,
@@ -59,6 +64,10 @@ export async function GET(request: Request) {
  * Body: { mode: "demo" | "live", probe?: boolean }
  */
 export async function PUT(request: Request) {
+  const auth = await requireDeskAccess(request);
+  if (!auth.ok) {
+    return NextResponse.json(deskUnauthorizedBody(auth), { status: 401 });
+  }
   const key = `broker-mode-put:${clientKeyFromRequest(request)}`;
   const rl = takeRateLimit(key, PUT_LIMIT, PUT_WINDOW_MS);
   if (!rl.allowed) {

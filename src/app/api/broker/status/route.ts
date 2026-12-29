@@ -7,6 +7,7 @@ import {
   liveBrokerStatusLocal,
   probeLiveBrokerStatus,
 } from "@/lib/broker";
+import { deskUnauthorizedBody, requireDeskAccess } from "@/lib/server/auth";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -17,6 +18,10 @@ export const runtime = "nodejs";
  * Never places orders. Auto-trade stays locked off.
  */
 export async function GET(request: Request) {
+  const auth = await requireDeskAccess(request);
+  if (!auth.ok) {
+    return NextResponse.json(deskUnauthorizedBody(auth), { status: 401 });
+  }
   const key = `broker-status:${clientKeyFromRequest(request)}`;
   const rl = takeRateLimit(
     key,

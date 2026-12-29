@@ -13,21 +13,28 @@ jobs:
       - name: GET /api/pnl/fixed and summarize Dec 18 JST
         env:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          ENMYAKU_KEEPALIVE_TOKEN: ${{ secrets.ENMYAKU_KEEPALIVE_TOKEN }}
           APP_URL: https://enmyaku.apps.grok.bot
           TARGET_DAY: "2026-12-18"
         run: |
           set -euo pipefail
           GATE="$(printf '%s' "${CURSOR_API_KEY:-}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          ADMIN="$(printf '%s' "${ENMYAKU_KEEPALIVE_TOKEN:-}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
           if [ -z "${GATE}" ]; then
             echo "::error::CURSOR_API_KEY missing — cannot open private app gate"
             exit 1
           fi
 
+          dump_args=(
+            -sS -o /tmp/fixed.json -w "%{http_code}"
+            -H "Accept: application/json"
+            -H "x-cursor-app-token: ${GATE}"
+          )
+          if [ -n "${ADMIN}" ]; then
+            dump_args+=(-H "x-enmyaku-admin-token: ${ADMIN}")
+          fi
           code="$(
-            curl -sS -o /tmp/fixed.json -w "%{http_code}" \
-              -H "Accept: application/json" \
-              -H "x-cursor-app-token: ${GATE}" \
-              "${APP_URL}/api/pnl/fixed"
+            curl "${dump_args[@]}" "${APP_URL}/api/pnl/fixed"
           )"
           echo "HTTP ${code}"
           if [ "${code}" != "200" ]; then

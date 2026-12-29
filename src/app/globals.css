@@ -297,6 +297,56 @@ a {
   font-size: 0.8rem;
 }
 
+.desk-gate {
+  width: min(520px, 100%);
+  margin: 0 auto;
+}
+
+.desk-gate__card {
+  display: grid;
+  gap: 0.85rem;
+  padding: 1.4rem 1.25rem 1.5rem;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.desk-gate__title {
+  margin: 0;
+  font-family: var(--font-display), serif;
+  font-size: 1.45rem;
+  font-weight: 700;
+}
+
+.desk-gate__lead,
+.desk-gate__status,
+.desk-gate__error {
+  margin: 0;
+  line-height: 1.6;
+}
+
+.desk-gate__status {
+  text-align: center;
+  color: var(--mist);
+}
+
+.desk-gate__error {
+  color: var(--down);
+}
+
+.desk-gate__label {
+  font-size: 0.9rem;
+  color: var(--mist);
+}
+
+.desk-gate__input {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: rgba(1, 13, 20, 0.7);
+  color: var(--foam);
+  padding: 0.7rem 0.8rem;
+  font: inherit;
+}
+
 /* —— Workspace —— */
 .workspace {
   position: relative;
