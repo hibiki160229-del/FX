@@ -1,4 +1,5 @@
 import type { EntryAlert } from "@/lib/alerts";
+import { exitDemoSignals } from "@/lib/broker/mt5-demo";
 import {
   isOnOrAfterNoticeCutoff,
   NOTICE_FEED_FROM_MS,
@@ -272,6 +273,7 @@ export async function manageOpenPaper(
   if (snapshots.length > 0) {
     const result = await upsertFixedPnlSnapshots(snapshots);
     fixedUpserted = result.upserted;
+    await exitDemoSignals(signalFrozen).catch(() => {});
   }
 
   const floating = await saveFloatingPnlState({

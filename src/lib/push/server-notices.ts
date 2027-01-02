@@ -1,5 +1,6 @@
 import type { EntryAlert } from "@/lib/alerts";
 import { ENTRY_ALERT_COOLDOWN_MS } from "@/lib/alerts";
+import { queueDemoSignal } from "@/lib/broker/mt5-demo";
 import { sql } from "@/lib/db";
 
 export type ServerSignalNotice = {
@@ -124,12 +125,15 @@ export async function prependServerNotice(
   };
   // do nothing on conflict — cold-wake keepalive must not rewrite receivedAt
   // or refresh timestamps for an already-announced entry.
-  await sql(
+  const inserted = await sql(
     `insert into server_notices (id, payload, received_at_ms)
      values ($1, $2::jsonb, $3)
-     on conflict (id) do nothing`,
+     on conflict (id) do nothing
+     returning id`,
     [item.id, JSON.stringify(item), item.receivedAt],
   );
+  // Every notice the app tracks is mirrored on the MT5 demo account.
+  if (inserted.length > 0) await queueDemoSignal(item).catch(() => false);
   // Cap table size
   await sql(
     `delete from server_notices

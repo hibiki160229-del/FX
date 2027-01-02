@@ -11,7 +11,7 @@ type Status = {
 };
 
 /** MetaEditor reads Japanese reliably from UTF-16 with a byte order mark. */
-function utf16(text: string): Blob {
+export function utf16(text: string): Blob {
   const bytes = new Uint8Array(2 + text.length * 2);
   const view = new DataView(bytes.buffer);
   view.setUint16(0, 0xfeff, true);
