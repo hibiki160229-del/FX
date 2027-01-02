@@ -11,6 +11,9 @@ import {
   upsertServerNotices,
 } from "@/lib/push";
 import { deskUnauthorizedBody, requireDeskAccess } from "@/lib/server/auth";
+import { resolveLiveQuote } from "@/lib/providers";
+import { DESK_OHLCV_INTERVAL } from "@/lib/realtime/config";
+import { isBarFresh, marketState, signalInterval } from "@/lib/realtime/market-hours";
 import { NextResponse } from "next/server";
 
 export const runtime = "nodejs";
@@ -209,6 +212,17 @@ export async function POST(req: Request) {
 
     const already = await hasServerNotice(alert.id);
     if (!already) {
+      const state = marketState(await resolveLiveQuote());
+      const fresh = isBarFresh(alert.at, signalInterval([...alert.signalIds, alert.id], DESK_OHLCV_INTERVAL));
+      if (state !== "open" || !fresh) {
+        return NextResponse.json({
+          ok: true,
+          added: false,
+          skipped: state === "open" ? "stale" : state,
+          paperOpened: false,
+          pushed: 0,
+        });
+      }
       await prependServerNotice(alert);
       const push = await sendPushToAll({
         title: `マネーゲーム — ${alert.labelJa}エントリー`,

@@ -1,4 +1,4 @@
-import { atr, bollinger, ema, macd, rsi, sma } from "@/lib/indicators";
+import { atr, bandsCollapsed, bollinger, ema, macd, rsi, sma } from "@/lib/indicators";
 import type { OhlcvBar, SignalSide } from "@/lib/types";
 import type { RuleDefinition, RuleId, RuleParams } from "@/lib/signals";
 
@@ -93,6 +93,7 @@ export function sideAtBar(
         rule.params as RuleParams["bb_touch"];
       const bb = bollinger(bars, period, mult);
       if (bb[i].lower == null || bb[i].upper == null) return null;
+      if (bandsCollapsed((bb[i].upper as number) - (bb[i].lower as number))) return null;
       const close = bars[i].close;
       let trendOkLong = true;
       let trendOkShort = true;
@@ -242,7 +243,7 @@ export function sideAtBar(
       }
       const prevWidth = widths[widths.length - 1];
       const minWidth = Math.min(...widths);
-      if (prevWidth > minWidth * 1.0001) return null;
+      if (prevWidth > minWidth * 1.0001 || bandsCollapsed(prevWidth)) return null;
       let hi = -Infinity;
       let lo = Infinity;
       for (let j = i - lookback; j < i; j++) {
@@ -498,6 +499,7 @@ export function makeSideLookup(
       return (i) => {
         if (i < 1) return null;
         if (bb[i].lower == null || bb[i].upper == null) return null;
+      if (bandsCollapsed((bb[i].upper as number) - (bb[i].lower as number))) return null;
         const close = bars[i].close;
         let trendOkLong = true;
         let trendOkShort = true;

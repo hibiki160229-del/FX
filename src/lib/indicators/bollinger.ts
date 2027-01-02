@@ -32,3 +32,10 @@ export function bollinger(
     };
   });
 }
+
+/** Bands narrower than half a pip come from frozen prices and carry no signal. */
+export const MIN_BAND_WIDTH = 0.005;
+
+export function bandsCollapsed(width: number): boolean {
+  return !(width >= MIN_BAND_WIDTH);
+}

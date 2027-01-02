@@ -1,6 +1,8 @@
 /** Demo-only mirror of the app's notices. Never touches the live intent queue. */
 import { createHash } from "node:crypto";
 import { sql } from "@/lib/db";
+import { resolveLiveQuote } from "@/lib/providers/live";
+import { marketState } from "@/lib/realtime/market-hours";
 import { getOrCreateServerSecret, secretEqual } from "@/lib/server/desk-session";
 import { DEMO_EA_STATES, DEMO_FRESH_MS, DEMO_LIMITS, DEMO_REASONS } from "./mt5-demo-config";
 import { maskMt5Login } from "./mt5-config";
@@ -74,18 +76,25 @@ export type DemoSignal = {
   stopLoss: number;
 };
 
+async function marketBlock(now: number): Promise<string | null> {
+  const state = marketState(await resolveLiveQuote().catch(() => null), now);
+  return state === "open" ? null : state === "closed" ? "market_closed" : "stale_quote";
+}
+
 /** Queues one newly recorded notice with its exact levels. */
 export async function queueDemoSignal(s: DemoSignal, now = Date.now()): Promise<boolean> {
   const r = await loadState();
   if (!r.enabled) return false;
+  const blocked = await marketBlock(now);
   const rows = await sql(
-    `insert into mt5_demo_orders (id, notice_id, title, side, entry, stop_loss, take_profit, status, created_at_ms, updated_at_ms)
-     values ($1, $2, $3, $4, $5, $6, $7, 'queued', $8, $8)
+    `insert into mt5_demo_orders (id, notice_id, title, side, entry, stop_loss, take_profit, status, created_at_ms, updated_at_ms, reason)
+     values ($1, $2, $3, $4, $5, $6, $7, $9, $8, $8, $10)
      on conflict (id) do nothing returning id`,
-    [idFor(s.id), s.id, (s.title ?? "").slice(0, 120), s.side === "long" ? "buy" : "sell", s.entryPrice, s.stopLoss, s.takeProfit, now],
+    [idFor(s.id), s.id, (s.title ?? "").slice(0, 120), s.side === "long" ? "buy" : "sell", s.entryPrice, s.stopLoss, s.takeProfit, now,
+      blocked ? "expired" : "queued", blocked],
   );
   await sql(`delete from mt5_demo_orders where created_at_ms < $1 and status <> 'filled'`, [now - 30 * 86_400_000]);
-  return rows.length > 0;
+  return rows.length > 0 && !blocked;
 }
 
 /** The app settled these notices, so the demo positions follow. */
@@ -210,7 +219,16 @@ export async function syncDemo(body: Record<string, unknown>, now = Date.now()):
     }
   }
 
-  if (enabled) {
+  let deliver = enabled;
+  if (enabled && (await sql(`select 1 from mt5_demo_orders where status = 'queued' limit 1`)).length > 0) {
+    const blocked = await marketBlock(now);
+    if (blocked) {
+      deliver = false;
+      await sql(`update mt5_demo_orders set status = 'expired', reason = $2, updated_at_ms = $1 where status = 'queued'`, [now, blocked]);
+    }
+  }
+
+  if (deliver) {
     // Claimed once and never redelivered, so a lost reply cannot double an order.
     // Sent even when the EA cannot trade, so it reports the reason.
     const claimed = await sql<Row>(

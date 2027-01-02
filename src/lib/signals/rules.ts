@@ -1,4 +1,4 @@
-import { atr, bollinger, ema, macd, rsi, sma } from "@/lib/indicators";
+import { atr, bandsCollapsed, bollinger, ema, macd, rsi, sma } from "@/lib/indicators";
 import type { OhlcvBar, SignalHint } from "@/lib/types";
 import {
   DEFAULT_RULE_SET,
@@ -186,7 +186,7 @@ export function evaluateSignals(
   if (bbRule?.enabled) {
     const { period, mult, trendPeriod } = bbRule.params;
     const bb = bollinger(bars, period, mult);
-    if (bb[i].lower != null && bb[i].upper != null) {
+    if (bb[i].lower != null && bb[i].upper != null && !bandsCollapsed((bb[i].upper as number) - (bb[i].lower as number))) {
       let trendOkLong = true;
       let trendOkShort = true;
       if (trendPeriod && trendPeriod > period) {
@@ -454,7 +454,7 @@ export function evaluateSignals(
         const prevWidth = widths[widths.length - 1];
         const minWidth = Math.min(...widths);
         // Squeeze: prior bar width is the lookback minimum (Rayner BB sausage)
-        if (prevWidth <= minWidth * 1.0001) {
+        if (prevWidth <= minWidth * 1.0001 && !bandsCollapsed(prevWidth)) {
           let hi = -Infinity;
           let lo = Infinity;
           for (let j = i - lookback; j < i; j++) {
