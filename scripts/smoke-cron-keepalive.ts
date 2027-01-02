@@ -61,14 +61,58 @@ async function main() {
   assert.equal((await requireDeskAccess(req("/", "GET", undefined, { cookie: jar }))).ok, true);
   assert.equal((await requireDeskAccess(req("/", "POST", {}, { cookie: jar, "sec-fetch-site": "cross-site" }))).ok, false);
 
-  // Lockout, even with changing client headers.
-  for (let i = 0; i < s.UNLOCK_MAX_ATTEMPTS; i++) {
-    const r = await unlock(req("/api/desk/unlock", "POST", { password: "no" }, { "x-forwarded-for": `10.0.0.${i}` }));
-    assert.equal(r.status, 401);
-  }
-  assert.equal((await unlock(req("/api/desk/unlock", "POST", { password: "smoke-desk-password" }))).status, 429);
+  // Neither the admin token nor a platform identity opens the desk.
+  assert.equal((await requireDeskAccess(req("/", "GET", undefined, { "x-enmyaku-admin-token": "smoke-admin" }))).ok, false);
+  assert.equal((await requireDeskAccess(req("/", "GET", undefined, { authorization: "Bearer smoke-admin" }))).ok, false);
+  delete process.env.CURSOR_APP_ID;
+  assert.equal((await requireDeskAccess(req("/"))).ok, false);
+  process.env.CURSOR_APP_ID = "smoke-app";
+
+  // Lockout is per visitor.
+  const tryFrom = (ip: string, password: string, extra: Record<string, string> = {}) =>
+    unlock(req("/api/desk/unlock", "POST", { password }, { "x-real-ip": ip, ...extra }));
+  const burst = await Promise.all(Array.from({ length: 20 }, () => tryFrom("203.0.113.5", "no")));
+  assert.equal(burst.filter((r) => r.status === 401).length, s.UNLOCK_MAX_ATTEMPTS);
+  assert.equal((await tryFrom("203.0.113.5", "smoke-desk-password")).status, 429);
+  // The stored count survives a restart and is not written past the limit.
+  (globalThis as { __enmyakuUnlockLocal?: Map<string, unknown> }).__enmyakuUnlockLocal?.clear();
+  assert.equal((await tryFrom("203.0.113.5", "no")).status, 429);
+  const [stored] = await sql<{ count: number }>(`select count from rate_counters where key like 'unlock:ip:%'`);
+  assert.equal(Number(stored.count), s.UNLOCK_MAX_ATTEMPTS);
+  assert.equal((await tryFrom("198.51.100.7", "smoke-desk-password")).status, 200);
   const device = jar.split("; ").find((c) => c.startsWith(s.DESK_DEVICE_COOKIE))!;
-  assert.equal((await unlock(req("/api/desk/unlock", "POST", { password: "smoke-desk-password" }, { cookie: device }))).status, 200);
+  assert.equal((await tryFrom("203.0.113.5", "smoke-desk-password", { cookie: device })).status, 200);
+  const { visitorAddress } = await import("../src/lib/server/visitor");
+  const v6 = (ip: string) => visitorAddress(req("/", "GET", undefined, { "x-real-ip": ip }));
+  assert.equal(v6("2001:db8:1:2::1"), v6("2001:db8:1:2:aaaa::9"));
+  assert.equal(v6("not-an-ip"), "unknown");
+  // Many addresses: further attempts from new browsers cost proof of work.
+  const { sha256Ascii, solveUnlockChallenge } = await import("../src/lib/unlock-proof");
+  const { createHash } = await import("node:crypto");
+  for (const len of [0, 3, 55, 56, 64, 110]) {
+    const text = "a".repeat(len);
+    assert.equal(Buffer.from(sha256Ascii(text)).toString("hex"), createHash("sha256").update(text).digest("hex"));
+  }
+  for (let i = 0; i < s.UNLOCK_SHARED_BUDGET; i++) await tryFrom(`10.1.0.${i}`, "no");
+  const asked = await tryFrom("198.51.100.20", "smoke-desk-password");
+  assert.equal(asked.status, 428);
+  const withProof = (ip: string, password: string, proof: unknown) =>
+    unlock(req("/api/desk/unlock", "POST", { password, proof }, { "x-real-ip": ip }));
+  const solved = await solveUnlockChallenge(await asked.json());
+  assert.equal((await withProof("198.51.100.21", "no", solved)).status, 428);
+  assert.equal((await withProof("198.51.100.20", "no", solved)).status, 401);
+  assert.equal((await withProof("198.51.100.20", "no", solved)).status, 428);
+  const again = await solveUnlockChallenge(await (await tryFrom("198.51.100.20", "x")).json());
+  assert.equal((await withProof("198.51.100.20", "smoke-desk-password", again)).status, 200);
+  assert.equal((await tryFrom("198.51.100.22", "smoke-desk-password", { cookie: device })).status, 200);
+
+  await sql(`delete from rate_counters where key like 'unlock:%'`);
+  // A full table neither grows nor locks out a new visitor.
+  await sql(`insert into rate_counters select 'unlock:ip:f' || g, $1, 1 from generate_series(1, $2::int) g`, [Date.now(), s.UNLOCK_MAX_TRACKED]);
+  assert.equal((await tryFrom("192.0.2.9", "no")).status, 401);
+  const [n] = await sql<{ n: number }>(`select count(*)::int as n from rate_counters where key like 'unlock:ip:%'`);
+  assert.equal(Number(n.n), s.UNLOCK_MAX_TRACKED);
+  assert.equal((await tryFrom("192.0.2.10", "smoke-desk-password")).status, 200);
 
   await logout(req("/api/desk/logout", "POST", {}, { cookie: jar }));
   assert.equal(await s.deskSessionCookieValid(jar), false);
@@ -83,6 +127,9 @@ async function main() {
   process.env.ADMIN_PASSWORD = "x";
   assert.equal(await s.deskSessionCookieValid(c), false);
   assert.equal((await unlock(req("/api/desk/unlock", "POST", { password: "x" }))).status, 503);
+
+  process.env.DESK_PASSWORD = "smoke-desk-password";
+  const ownerCookie = cookieOf(await s.mintDeskSessionCookieValue());
 
   // Cron lease.
   const result = { fired: 0, fixedUpserted: 0, mark: 150, intervals: ["1m"] } as never;
@@ -170,7 +217,7 @@ async function main() {
   const posted = await fixedRoute.POST(req("/api/pnl/fixed", "POST", { items: [
     { key: "sig:n3", title: "t", when: t0, zone: "sl", pnl: -30000, kind: "signal", side: "long", valuedAt: 149, updatedAt: Date.now() },
     { key: "sig:ghost", title: "t", when: t0, zone: "tp", pnl: 1, kind: "signal", side: "long", valuedAt: 151, updatedAt: Date.now() },
-  ] }, { "x-enmyaku-admin-token": "smoke-admin" }));
+  ] }, { cookie: ownerCookie }));
   assert.equal(posted.status, 200);
   const rows = await listFixedPnlSnapshots();
   assert.equal(rows.find((r) => r.key === "sig:n3")?.zone, "tp");
@@ -183,7 +230,7 @@ async function main() {
   assert.equal(hasDistinctLevels({ side: "long", entryPrice: 150, takeProfit: 151, stopLoss: 149 }), true);
   const noticeRoute = await import("../src/app/api/signals/notice/route");
   const flat = { ...notice("flat", Date.now()), takeProfit: 150, stopLoss: 150, risk: 0 };
-  const rejected = await noticeRoute.POST(req("/api/signals/notice", "POST", { alert: flat }, { "x-enmyaku-admin-token": "smoke-admin" }));
+  const rejected = await noticeRoute.POST(req("/api/signals/notice", "POST", { alert: flat }, { cookie: ownerCookie }));
   assert.equal(rejected.status, 400);
 
   // At the start of a minute, the just-closed bar is still evaluated.

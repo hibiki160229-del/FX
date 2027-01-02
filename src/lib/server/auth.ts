@@ -1,4 +1,3 @@
-import { getIdentity } from "../../../cursor/identity";
 import {
   deskSessionCookieValid,
   isSameOriginWrite,
@@ -14,7 +13,7 @@ export type AdminAuthResult = {
 export type DeskAuthResult = {
   ok: boolean;
   reason?: string;
-  via?: "admin_token" | "identity" | "desk_password";
+  via?: "desk_password";
 };
 
 /**
@@ -65,13 +64,6 @@ export function requireAdminToken(req: Request): AdminAuthResult {
     return { ok: false, reason: "invalid_admin_token" };
   }
 
-  // Legacy: x-cursor-app-token may carry the dedicated keepalive secret value
-  // (not the Cursor platform API key). Only accept an exact secret match.
-  const gateHeader = req.headers.get("x-cursor-app-token")?.trim() ?? "";
-  if (gateHeader && secrets.some((s) => secretEqual(s, gateHeader))) {
-    return { ok: true, reason: "admin_token" };
-  }
-
   return { ok: false, reason: "missing_admin_token" };
 }
 
@@ -86,40 +78,20 @@ export async function requirePrivilegedAccess(
 }
 
 /**
- * Shared desk state (notices, PnL, rules, paper, broker mode/status, push
- * subscribe). Allows:
- * - dedicated ENMYAKU_* / ANALYSIS_ADMIN token (keepalive / scripts)
- * - verified Cursor identity (signed-in owner UI on private/team; owner API
- *   key when the platform issues one)
- * - httpOnly desk session cookie after server-side DESK_PASSWORD unlock
- *
- * Fails closed for unauthenticated strangers. Does not accept
- * CURSOR_API_KEY as the app admin secret. Keepalive and MT5 do not use the
- * browser password.
+ * Shared desk state. Only a session created with DESK_PASSWORD opens it.
+ * Platform identities (including API keys admitted on a public app) and
+ * admin tokens grant no desk access.
  */
 export async function requireDeskAccess(req: Request): Promise<DeskAuthResult> {
-  const admin = requireAdminToken(req);
-  if (admin.ok) {
-    return { ok: true, reason: admin.reason, via: "admin_token" };
-  }
-
-  const identity = await getIdentity(req);
-  if (identity.verified) {
-    return { ok: true, reason: "identity", via: "identity" };
-  }
-
   let valid = false;
   try {
     valid = await deskSessionCookieValid(readCookieHeader(req));
   } catch {
     return { ok: false, reason: "session_unavailable" };
   }
-  if (valid) {
-    if (!isSameOriginWrite(req)) return { ok: false, reason: "cross_site" };
-    return { ok: true, reason: "desk_password", via: "desk_password" };
-  }
-
-  return { ok: false, reason: "unauthorized" };
+  if (!valid) return { ok: false, reason: "unauthorized" };
+  if (!isSameOriginWrite(req)) return { ok: false, reason: "cross_site" };
+  return { ok: true, reason: "desk_password", via: "desk_password" };
 }
 
 export function deskUnauthorizedBody(auth: DeskAuthResult): {

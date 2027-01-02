@@ -6,7 +6,8 @@
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { sql } from "@/lib/db";
-import { clearCounter, hitCounter } from "./rate-counter";
+import { hasLeadingZeroBits, type UnlockChallenge, type UnlockProof } from "@/lib/unlock-proof";
+import { clearCounter, counterResetAt, takeAttempt } from "./rate-counter";
 
 export const DESK_SESSION_COOKIE = "enmyaku_desk_session";
 export const DESK_DEVICE_COOKIE = "enmyaku_desk_device";
@@ -15,7 +16,14 @@ const DEVICE_TTL_MS = 180 * 24 * 60 * 60 * 1000;
 const HMAC_KEY_NAME = "session_hmac";
 
 export const UNLOCK_MAX_ATTEMPTS = 8;
+/** Upper bound on stored visitor counters. */
+export const UNLOCK_MAX_TRACKED = 2000;
 export const UNLOCK_WINDOW_MS = 15 * 60 * 1000;
+/** Attempts across all new browsers before each further one costs proof of work. */
+export const UNLOCK_SHARED_BUDGET = 40;
+const SHARED_KEY = "unlock:shared";
+const PROOF_BITS = 18;
+const PROOF_TTL_MS = 3 * 60 * 1000;
 
 let hmacSecretCache: string | undefined;
 
@@ -97,7 +105,7 @@ export async function deskSessionCookieValid(cookieHeader: string | null): Promi
 
 export async function revokeDeskSession(cookieHeader: string | null): Promise<void> {
   const id = cookieValue(cookieHeader, DESK_SESSION_COOKIE);
-  if (id) await sql(`delete from desk_sessions where id_hash = $1`, [hashId(id)]);
+  if (/^[0-9a-f]{64}$/.test(id)) await sql(`delete from desk_sessions where id_hash = $1`, [hashId(id)]);
 }
 
 export async function revokeAllDeskSessions(): Promise<void> {
@@ -106,34 +114,119 @@ export async function revokeAllDeskSessions(): Promise<void> {
 
 /**
  * Marks a browser that unlocked before. It grants no access; it only gives
- * that browser its own attempt budget, so strangers cannot lock the owner out.
+ * that browser its own attempt budget.
  */
 export async function mintDeviceCookieValue(): Promise<string> {
   const id = randomBytes(16).toString("hex");
   return `${id}.${await passwordTag("device", id)}`;
 }
 
-async function attemptKey(cookieHeader: string | null): Promise<string> {
+async function knownDevice(cookieHeader: string | null): Promise<string | null> {
   const [id, sig] = cookieValue(cookieHeader, DESK_DEVICE_COOKIE).split(".");
   if (id && sig && /^[0-9a-f]{32}$/.test(id) && secretEqual(sig, await passwordTag("device", id))) {
-    return `unlock:device:${id}`;
+    return id;
   }
-  // One shared bucket: client IP headers can be forged.
-  return "unlock:global";
+  return null;
 }
 
-/** Counts the attempt before comparing, so parallel guesses cannot slip past. */
+type Local = { count: number; resetAt: number };
+const g = globalThis as typeof globalThis & { __enmyakuUnlockLocal?: Map<string, Local> };
+
+function localCounts(now: number): Map<string, Local> {
+  const map = (g.__enmyakuUnlockLocal ??= new Map());
+  if (map.size > 10_000) {
+    for (const [k, v] of map) if (v.resetAt <= now) map.delete(k);
+    if (map.size > 10_000) map.delete(map.keys().next().value as string);
+  }
+  return map;
+}
+
+async function hasRoomFor(key: string, now: number): Promise<boolean> {
+  await sql(`delete from rate_counters where key like 'unlock:%' and window_start_ms <= $1`, [now - UNLOCK_WINDOW_MS]);
+  const [row] = await sql<{ n: number; mine: number }>(
+    `select count(*)::int as n, count(*) filter (where key = $1)::int as mine
+     from rate_counters where key like 'unlock:ip:%'`,
+    [key],
+  );
+  return Number(row.mine) > 0 || Number(row.n) < UNLOCK_MAX_TRACKED;
+}
+
+async function newChallenge(key: string, now: number): Promise<UnlockChallenge> {
+  const body = `${randomBytes(12).toString("hex")}.${now + PROOF_TTL_MS}`;
+  return { challenge: `${body}.${await passwordTag("proof", `${key}:${body}`)}`, bits: PROOF_BITS };
+}
+
+/** Returns the id of a valid solved challenge, or null. Reads no database. */
+async function solvedChallenge(key: string, proof: UnlockProof | undefined, now: number): Promise<string | null> {
+  if (!proof) return null;
+  const m = /^([0-9a-f]{24})\.(\d{13})\.([0-9a-f]{64})$/.exec(proof.challenge);
+  if (!m || !/^\d{1,12}$/.test(proof.nonce) || Number(m[2]) <= now) return null;
+  if (!secretEqual(m[3], await passwordTag("proof", `${key}:${m[1]}.${m[2]}`))) return null;
+  const hash = createHash("sha256").update(`${proof.challenge}:${proof.nonce}`).digest();
+  return hasLeadingZeroBits(hash, PROOF_BITS) ? m[1] : null;
+}
+
+async function sharedBudgetSpent(now: number): Promise<boolean> {
+  const rows = await sql(
+    `select 1 from rate_counters where key = $1 and window_start_ms > $2 and count >= $3`,
+    [SHARED_KEY, now - UNLOCK_WINDOW_MS, UNLOCK_SHARED_BUDGET],
+  );
+  return rows.length > 0;
+}
+
+/**
+ * Limits attempts per visitor, so one visitor cannot lock out another.
+ * Blocked visitors are turned away in memory before any database write.
+ * When attempts across many addresses pass a shared budget, new browsers
+ * must solve a single-use proof of work for each attempt; nobody is locked out.
+ * The attempt is counted before comparing, so parallel guesses cannot slip past.
+ */
 export async function attemptUnlock(
   password: string,
   cookieHeader: string | null,
-): Promise<{ ok: true } | { ok: false; lockedForMs?: number }> {
-  const key = await attemptKey(cookieHeader);
-  const { count, resetAt } = await hitCounter(key, UNLOCK_WINDOW_MS);
-  if (count > UNLOCK_MAX_ATTEMPTS) {
-    return { ok: false, lockedForMs: Math.max(1000, resetAt - Date.now()) };
+  visitor: string,
+  proof?: UnlockProof,
+): Promise<{ ok: true } | { ok: false; lockedForMs?: number; challenge?: UnlockChallenge }> {
+  const now = Date.now();
+  const locked = (resetAt: number) => ({ ok: false as const, lockedForMs: Math.max(1000, resetAt - now) });
+  const device = await knownDevice(cookieHeader);
+  const key = device ? `unlock:device:${device}` : `unlock:ip:${await passwordTag("visitor", visitor)}`;
+
+  const local = localCounts(now);
+  let mine = local.get(key);
+  if (!mine || mine.resetAt <= now) {
+    mine = { count: 0, resetAt: now + UNLOCK_WINDOW_MS };
+    local.set(key, mine);
+  }
+  if (mine.count >= UNLOCK_MAX_ATTEMPTS) return locked(mine.resetAt);
+  mine.count += 1;
+  const askProof = async () => {
+    mine.count -= 1;
+    return { ok: false as const, challenge: await newChallenge(key, now) };
+  };
+
+  let proofId: string | null = null;
+  if (!device) {
+    proofId = await solvedChallenge(key, proof, now);
+    if (!proofId && (await sharedBudgetSpent(now))) return askProof();
+  }
+
+  // Past the storage bound, only the in-memory per-visitor limit applies
+  // (alongside the shared proof of work), so a flood cannot shut out a new address.
+  const stored = device != null || (await hasRoomFor(key, now));
+  if (stored && (await takeAttempt(key, UNLOCK_MAX_ATTEMPTS, UNLOCK_WINDOW_MS, now)) == null) {
+    mine.count = UNLOCK_MAX_ATTEMPTS;
+    mine.resetAt = await counterResetAt(key, UNLOCK_WINDOW_MS);
+    return locked(mine.resetAt);
+  }
+  if (!device && (await takeAttempt(SHARED_KEY, UNLOCK_SHARED_BUDGET, UNLOCK_WINDOW_MS, now)) == null) {
+    if (!proofId || (await takeAttempt(`unlock:proof:${proofId}`, 1, UNLOCK_WINDOW_MS, now)) == null) {
+      return askProof();
+    }
   }
   if (!deskPasswordMatches(password)) return { ok: false };
-  await clearCounter(key);
+  local.delete(key);
+  if (stored) await clearCounter(key);
   return { ok: true };
 }
 

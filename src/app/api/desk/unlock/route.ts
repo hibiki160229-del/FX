@@ -1,3 +1,5 @@
+import { visitorAddress } from "@/lib/server/visitor";
+import type { UnlockProof } from "@/lib/unlock-proof";
 import {
   attemptUnlock,
   DESK_DEVICE_COOKIE,
@@ -33,18 +35,26 @@ export async function POST(req: Request) {
   }
 
   let password = "";
+  let proof: UnlockProof | undefined;
   try {
     const text = await req.text();
     if (text.length > 2000) throw new Error("too large");
-    const body = JSON.parse(text) as { password?: unknown };
+    const body = JSON.parse(text) as { password?: unknown; proof?: Partial<UnlockProof> };
     password = typeof body?.password === "string" ? body.password : "";
+    const p = body?.proof;
+    if (typeof p?.challenge === "string" && typeof p.nonce === "string") {
+      proof = { challenge: p.challenge, nonce: p.nonce };
+    }
   } catch {
     return NextResponse.json({ ok: false, error: "bad_request" }, { status: 400 });
   }
 
   try {
     const cookies = readCookieHeader(req);
-    const result = await attemptUnlock(password, cookies);
+    const result = await attemptUnlock(password, cookies, visitorAddress(req), proof);
+    if (!result.ok && result.challenge) {
+      return NextResponse.json({ ok: false, error: "proof_required", ...result.challenge }, { status: 428 });
+    }
     if (!result.ok && result.lockedForMs) {
       const minutes = Math.ceil(result.lockedForMs / 60_000);
       return NextResponse.json(
