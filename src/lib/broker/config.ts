@@ -116,9 +116,6 @@ export function autoTradeBlockReasonJa(): string {
   if (AUTO_TRADE_HARD_OFF) {
     return "自動売買は準備中です。MT5ブリッジ接続設定のみ有効で、実注文はまだ出しません。";
   }
-  if (!process.env.MT5_BRIDGE_TOKEN?.trim()) {
-    return "MT5_BRIDGE_TOKEN が未設定です（Windows/VPS ブリッジ用）。";
-  }
   return "AUTO_TRADE_ENABLED がオフです。";
 }
 

@@ -28,13 +28,11 @@ export {
   MT5_EXECUTION_BACKEND,
   MT5_SYMBOL_USDJPY,
   executionBackend,
-  getMt5BridgeToken,
-  isMt5BridgeTokenConfigured,
   maskMt5Login,
   mt5DefaultVolume,
   mt5ServerLabel,
-  requireMt5BridgeToken,
 } from "./mt5-config";
+export { isMt5BridgeTokenConfigured, requireMt5BridgeToken } from "./mt5-token";
 export {
   MT5_HEARTBEAT_FRESH_MS,
   ackIntent,

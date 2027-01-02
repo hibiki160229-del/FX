@@ -1,9 +1,8 @@
 import { PRICING_RATE_LIMIT } from "@/lib/analysis/loop-config";
 import {
-  clientKeyFromRequest,
   takeRateLimit,
 } from "@/lib/analysis/rate-limit";
-import { ackIntent, requireMt5BridgeToken } from "@/lib/broker";
+import { ackIntent, AUTO_TRADE_HARD_OFF, isAutoTradeEnabled, requireMt5BridgeToken } from "@/lib/broker";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -22,7 +21,7 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const auth = requireMt5BridgeToken(request);
+  const auth = await requireMt5BridgeToken(request);
   if (!auth.ok) {
     return NextResponse.json(
       { error: "unauthorized", reason: auth.reason },
@@ -30,7 +29,7 @@ export async function POST(
     );
   }
 
-  const key = `mt5-ack:${clientKeyFromRequest(request)}`;
+  const key = `mt5-ack:bridge`;
   const rl = takeRateLimit(
     key,
     PRICING_RATE_LIMIT.limit,
@@ -49,6 +48,10 @@ export async function POST(
         },
       },
     );
+  }
+
+  if (AUTO_TRADE_HARD_OFF || !isAutoTradeEnabled()) {
+    return NextResponse.json({ error: "auto_trade_off" }, { status: 403 });
   }
 
   const { id } = await context.params;

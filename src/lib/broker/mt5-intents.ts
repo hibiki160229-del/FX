@@ -1,5 +1,5 @@
 /**
- * Durable MT5 trade intents for the Windows/VPS Python bridge.
+ * Durable MT5 trade intents for the Windows MT5 bridge.
  * Enqueue is gated by AUTO_TRADE_HARD_OFF in orders.ts — this module is storage.
  */
 
@@ -312,7 +312,7 @@ export async function loadMt5BridgeState(): Promise<Mt5BridgeState> {
     mt5LoginMasked: r.mt5_login_masked,
     mt5Server: r.mt5_server,
     connected,
-    noteJa: r.note_ja,
+    noteJa: null,
     updatedAtMs: num(r.updated_at_ms),
   };
 }

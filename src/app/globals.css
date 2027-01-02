@@ -3362,3 +3362,23 @@ button.pnl__fixed-calendar-cell:focus-visible {
   overflow-wrap: anywhere;
   min-width: 0;
 }
+
+.desk-session .mt5-connect {
+  flex: 1 1 100%;
+  line-height: 1.7;
+}
+
+.mt5-connect p,
+.mt5-connect ol {
+  margin: 0;
+}
+
+.mt5-connect ol {
+  list-style: decimal;
+  padding-left: 1.4rem;
+}
+
+.mt5-connect code {
+  margin: 0 0.3rem;
+  overflow-wrap: anywhere;
+}

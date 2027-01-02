@@ -67,32 +67,52 @@ async function main() {
   assert.ok(after.lastHeartbeatMs);
   assert.equal(isMt5BridgeHeartbeatFresh(after), true);
 
-  // Token gate without env → not configured.
-  const prev = process.env.MT5_BRIDGE_TOKEN;
-  delete process.env.MT5_BRIDGE_TOKEN;
-  assert.equal(isMt5BridgeTokenConfigured(), false);
-  const missing = requireMt5BridgeToken(
-    new Request("http://localhost/api/broker/mt5/heartbeat"),
-  );
-  assert.equal(missing.ok, false);
-
-  process.env.MT5_BRIDGE_TOKEN = "test-bridge-token-smoke";
-  assert.equal(isMt5BridgeTokenConfigured(), true);
-  const bad = requireMt5BridgeToken(
+  // Token issued in the desk.
+  process.env.DESK_PASSWORD = "smoke-desk-password";
+  const { DESK_SESSION_COOKIE, mintDeskSessionCookieValue } = await import("../src/lib/server/desk-session");
+  const { getCronToken } = await import("../src/lib/server/cron-tick");
+  const desk = await import("../src/app/api/desk/mt5/route");
+  const hb = (await import("../src/app/api/broker/mt5/heartbeat/route")).POST;
+  const poll = (await import("../src/app/api/broker/mt5/intents/route")).GET;
+  const ack = (await import("../src/app/api/broker/mt5/intents/[id]/ack/route")).POST;
+  const cookie = `${DESK_SESSION_COOKIE}=${await mintDeskSessionCookieValue()}`;
+  const req = (body?: unknown, headers: Record<string, string> = { cookie }) =>
     new Request("http://localhost/x", {
-      headers: { Authorization: "Bearer wrong" },
-    }),
-  );
-  assert.equal(bad.ok, false);
-  const good = requireMt5BridgeToken(
-    new Request("http://localhost/x", {
-      headers: { Authorization: "Bearer test-bridge-token-smoke" },
-    }),
-  );
-  assert.equal(good.ok, true);
+      method: body === undefined ? "GET" : "POST",
+      headers: { "sec-fetch-site": "same-origin", ...headers },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  const origin = "https://enmyaku.apps.grok.bot";
+  const issue = async () => {
+    const { source } = await (await desk.POST(req({ action: "issue", origin }))).json();
+    assert.ok(!/OrderSend|CTrade|PositionOpen/.test(source));
+    return /BRIDGE_KEY "([0-9a-f]{64})"/.exec(source)![1];
+  };
+  const key = (k: string) => ({ "x-mt5-bridge-token": k });
 
-  if (prev === undefined) delete process.env.MT5_BRIDGE_TOKEN;
-  else process.env.MT5_BRIDGE_TOKEN = prev;
+  process.env.MT5_BRIDGE_TOKEN = "a".repeat(64);
+  assert.equal(await isMt5BridgeTokenConfigured(), false);
+  assert.equal((await requireMt5BridgeToken(req(undefined, key("a".repeat(64))))).ok, false);
+  assert.equal((await desk.POST(req({ action: "issue", origin: 'https://x";' }))).status, 400);
+  assert.equal((await desk.POST(req({ action: "issue", origin }, { cookie, "sec-fetch-site": "cross-site" }))).status, 401);
+
+  const first = await issue();
+  assert.equal((await requireMt5BridgeToken(req(undefined, key(await getCronToken())))).ok, false);
+  assert.equal((await desk.GET(req(undefined, key(first)))).status, 401);
+  const res = await hb(req({ mt5Login: "12345678", mt5Server: "S", connected: true, noteJa: "login=12345678" }, key(first)));
+  const out = await res.json();
+  assert.equal(out.executeOrders, false);
+  assert.ok(!JSON.stringify(out).includes("12345678"));
+  assert.equal((await (await desk.GET(req())).json()).connected, true);
+  assert.deepEqual((await (await poll(req(undefined, key(first)))).json()).intents, []);
+  assert.equal((await ack(req({ ok: true }, key(first)), { params: Promise.resolve({ id: intent.id }) })).status, 403);
+  assert.equal((await hb(req({ mt5Login: 5 }, key(first)))).status, 200);
+
+  const second = await issue();
+  assert.equal((await hb(req({}, key(first)))).status, 401);
+  assert.equal((await hb(req({}, key(second)))).status, 200);
+  await desk.POST(req({ action: "revoke" }));
+  assert.equal((await hb(req({}, key(second)))).status, 401);
 
   console.log(
     JSON.stringify({

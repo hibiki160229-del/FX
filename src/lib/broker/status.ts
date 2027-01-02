@@ -19,10 +19,10 @@ import {
 } from "./config";
 import {
   executionBackend,
-  isMt5BridgeTokenConfigured,
   mt5DefaultVolume,
   mt5ServerLabel,
 } from "./mt5-config";
+import { isMt5BridgeTokenConfigured } from "./mt5-token";
 import {
   countIntentsByStatus,
   isMt5BridgeHeartbeatFresh,
@@ -101,7 +101,6 @@ export type LiveBrokerStatus = {
         failed: number;
         cancelled: number;
       };
-      secretsHintJa: string;
       setupHintJa: string;
     };
   };
@@ -155,19 +154,16 @@ async function buildExecutionStatus(): Promise<LiveBrokerStatus["execution"]> {
     backend,
     backendJa:
       backend === "mt5_bridge"
-        ? "MT5 Python ブリッジ（推奨）"
+        ? "MT5 ブリッジ（推奨）"
         : "OANDA REST（任意・Gold必要）",
     mt5: {
-      bridgeTokenConfigured: isMt5BridgeTokenConfigured(),
+      bridgeTokenConfigured: await isMt5BridgeTokenConfigured(),
       serverLabel: state.mt5Server?.trim() || mt5ServerLabel(),
       defaultVolume: mt5DefaultVolume(),
-      heartbeatFresh: isMt5BridgeHeartbeatFresh(state),
+      heartbeatFresh: state.connected && isMt5BridgeHeartbeatFresh(state),
       state,
       intentCounts,
-      secretsHintJa:
-        "Cursor の App Secrets に MT5_BRIDGE_TOKEN を追加し、同じ値を Windows/VPS のブリッジ設定に入れてください。チャットに貼らないでください。",
-      setupHintJa:
-        "OANDA マイページで東京サーバー MT5 スタンダードを作成 → Windows に MT5 を入れてログイン → bridge/mt5 の Python を起動。自動発注はハードオフのままです。",
+      setupHintJa: "デスク上部の「MT5接続」から接続できます。自動発注はオフのままです。",
     },
   };
 }

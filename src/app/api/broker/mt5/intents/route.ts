@@ -1,6 +1,5 @@
 import { PRICING_RATE_LIMIT } from "@/lib/analysis/loop-config";
 import {
-  clientKeyFromRequest,
   takeRateLimit,
 } from "@/lib/analysis/rate-limit";
 import {
@@ -16,11 +15,11 @@ export const runtime = "nodejs";
 
 /**
  * Bridge poll: claim queued MT5 intents.
- * Auth: Bearer MT5_BRIDGE_TOKEN. Never enables auto-trade.
+ * Auth: bridge token issued in the desk. Never enables auto-trade.
  * While hard-off, returns empty intents (even if any were somehow queued).
  */
 export async function GET(request: Request) {
-  const auth = requireMt5BridgeToken(request);
+  const auth = await requireMt5BridgeToken(request);
   if (!auth.ok) {
     return NextResponse.json(
       { error: "unauthorized", reason: auth.reason },
@@ -28,7 +27,7 @@ export async function GET(request: Request) {
     );
   }
 
-  const key = `mt5-intents:${clientKeyFromRequest(request)}`;
+  const key = `mt5-intents:bridge`;
   const rl = takeRateLimit(
     key,
     PRICING_RATE_LIMIT.limit,

@@ -35,16 +35,15 @@ Cursor の App Secrets に同名を bind してから republish。**チャット
 
 ## 自動売買経路（MT5 ブリッジ推奨・自動発注オフ）
 
-OANDA JP の **REST** は Gold＋プロ＋NY残高¥25万が必要です。Gold を維持できない場合は **MT5標準API**（口座開設のみ・東京 TY3 スタンダード）を使います。クラウドアプリは Windows/VPS 上の Python ブリッジ（`bridge/mt5`）へインテントを渡し、MT5 が発注します。
+OANDA JP の **REST** は Gold＋プロ＋NY残高¥25万が必要です。Gold を維持できない場合は **MT5標準API**（口座開設のみ・東京 TY3 スタンダード）を使います。OANDA の本番口座はワンタイムパスワードが必須で Python 連携が失敗しやすいため、ログイン済みの MT5 の中で動く MQL5 プログラム（`src/lib/broker/mt5-ea.ts`）を使います。デスク上部の「MT5接続」からダウンロードでき、接続確認だけを行います。
 
 | 名前 | 内容 |
 |------|------|
-| `MT5_BRIDGE_TOKEN` | ブリッジ認証（App Secrets と `bridge/mt5/config.env` で同一） |
-| `MT5_SERVER_LABEL` | 表示用サーバー名（任意・既定 `OANDA-Japan-TY3`） |
+| `MT5_SERVER_LABEL` | 表示用サーバー名（任意・既定 `OANDA-Japan MT5 Live`） |
 | `MT5_DEFAULT_VOLUME` | 既定ロット（任意・既定 `0.01`） |
 | `EXECUTION_BACKEND` | `mt5_bridge`（既定）または将来の `oanda_rest` |
 
-**`AUTO_TRADE_HARD_OFF` はコード上 true** — 心拍・接続 UI のみ有効。実注文キューはハードオフ解除後です。Windows の起動は `bridge/mt5/start-bridge.bat`。手順は `bridge/mt5/README.md`。
+**`AUTO_TRADE_HARD_OFF` はコード上 true** — 心拍・接続 UI のみ有効。実注文キューはハードオフ解除後です。接続キーはサーバーが生成し、ハッシュだけを保存します。
 
 ## OANDA 口座モード（デモ ⇄ 本口座・REST 任意）
 
@@ -87,7 +86,8 @@ OANDA JP の **REST** は Gold＋プロ＋NY残高¥25万が必要です。Gold 
 | `GET`/`PUT /api/broker/mode` | 耐久な口座モード切替（自動売買はオンにしない） |
 | `GET /api/desk/session` | デスク UI が解除済みか |
 | `POST /api/desk/unlock` | `DESK_PASSWORD` をサーバーで照合し、httpOnly Cookie を発行 |
-| `POST /api/broker/mt5/heartbeat` | ブリッジ心拍（`MT5_BRIDGE_TOKEN`） |
+| `GET`/`POST /api/desk/mt5` | MT5 接続状態の確認と接続ファイルの発行・解除 |
+| `POST /api/broker/mt5/heartbeat` | ブリッジ心拍（デスクで発行した接続キー） |
 | `GET /api/broker/mt5/intents` | ブリッジがインテントを claim（hard-off 時は空） |
 | `POST /api/broker/mt5/intents/[id]/ack` | 発注結果の ack/fail |
 | `instrumentation.ts` → `startSignalWatcher()` | 約1分周期のシグナル監視＋お知らせ＋TP/SL 固定仮損益／約15秒周期のシグナル仮損益 MTM（稼働中） |
@@ -119,7 +119,7 @@ npm run dev
 
 GitHub Actions の keepalive は廃止しました。アプリを Public にし、`DESK_PASSWORD` で保護したうえで、cron-job.org などの外部 cron から `GET /api/cron/tick` を1分ごとに呼びます。
 
-- デスクは `DESK_PASSWORD` でログインしたセッションだけが開けます。API キーやトークンでは開けません。外部から呼べるのは下記の tick 専用キーによる `GET /api/cron/tick` だけです（MT5 ブリッジ用 API を除く）。
+- デスクは `DESK_PASSWORD` でログインしたセッションだけが開けます。API キーやトークンでは開けません。外部から呼べるのは、下記の tick 専用キーによる `GET /api/cron/tick` と、MT5 接続キーによるブリッジ用 API だけです。
 - ログイン試行は接続元ごとに15分で8回までです。多数の接続元から試行が集中したときは、新しいブラウザでのログインに数秒の計算が加わります。
 - 認証は `x-enmyaku-tick-token: <tick専用キー>`（`Authorization: Bearer` も可）。キーはサーバーが生成し、ログイン後のデスク「自動更新」で確認・再発行できます。このキーで他の API は使えません。
 - 毎回、全時間足と直前に確定した足を確認して決済します。分析は5分ごとです。
