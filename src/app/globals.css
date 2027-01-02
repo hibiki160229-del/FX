@@ -3394,6 +3394,20 @@ button.pnl__fixed-calendar-cell:focus-visible {
   padding-left: 1.4rem;
 }
 
+.mt5-demo__history {
+  max-width: 100%;
+}
+
+.mt5-demo .mt5-demo__orders {
+  list-style: none;
+  padding: 0;
+  margin-top: 0.4rem;
+  max-height: 22rem;
+  overflow-y: auto;
+  display: grid;
+  gap: 0.5rem;
+}
+
 .mt5-connect code {
   margin: 0 0.3rem;
   overflow-wrap: anywhere;

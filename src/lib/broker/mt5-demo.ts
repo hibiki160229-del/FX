@@ -1,11 +1,13 @@
-/** Demo-only order queue. Never touches the live intent queue. */
+/** Demo-only mirror of the app's notices. Never touches the live intent queue. */
 import { createHash } from "node:crypto";
 import { sql } from "@/lib/db";
 import { getOrCreateServerSecret, secretEqual } from "@/lib/server/desk-session";
-import { DEMO_EA_STATES, DEMO_FRESH_MS, DEMO_LIMITS, DEMO_REASONS, planDemoOrder, type DemoSignal } from "./mt5-demo-config";
+import { DEMO_EA_STATES, DEMO_FRESH_MS, DEMO_LIMITS, DEMO_REASONS } from "./mt5-demo-config";
 import { maskMt5Login } from "./mt5-config";
 
 const KEY = "mt5_demo_key";
+const MAX_BATCH = 10;
+const idFor = (noticeId: string) => createHash("sha256").update(noticeId).digest("hex").slice(0, 20);
 type Row = Record<string, string | number | boolean | null>;
 
 /** Same key on every download, so fetching the file again breaks nothing. */
@@ -63,45 +65,56 @@ export async function revokeDemo(now = Date.now()) {
   );
 }
 
-/** Called only with signals the server computed. Returns true when queued. */
-export async function queueDemoSignal(s: DemoSignal, barSec: number, now = Date.now()): Promise<boolean> {
+export type DemoSignal = {
+  id: string;
+  title?: string;
+  side: "long" | "short";
+  entryPrice: number;
+  takeProfit: number;
+  stopLoss: number;
+};
+
+/** Queues one newly recorded notice with its exact levels. */
+export async function queueDemoSignal(s: DemoSignal, now = Date.now()): Promise<boolean> {
   const r = await loadState();
-  if (!r.enabled || !isFresh(r, now)) return false;
-  const plan = planDemoOrder(s, barSec, now);
-  if (!plan) return false;
-  const id = createHash("sha256").update(s.id).digest("hex").slice(0, 20);
-  const inserted = await sql(
-    `insert into mt5_demo_orders (id, side, entry, stop_loss, take_profit, units, status, created_at_ms, updated_at_ms)
-     select $1, $2, $3, $4, $5, $6, 'queued', $7, $7
-     where not exists (select 1 from mt5_demo_orders where id = $1)
+  if (!r.enabled) return false;
+  const rows = await sql(
+    `insert into mt5_demo_orders (id, notice_id, title, side, entry, stop_loss, take_profit, status, created_at_ms, updated_at_ms)
+     values ($1, $2, $3, $4, $5, $6, $7, 'queued', $8, $8)
      on conflict (id) do nothing returning id`,
-    [id, plan.side, plan.entry, plan.stopLoss, plan.takeProfit, plan.units, now],
+    [idFor(s.id), s.id, (s.title ?? "").slice(0, 120), s.side === "long" ? "buy" : "sell", s.entryPrice, s.stopLoss, s.takeProfit, now],
   );
-  if (inserted.length === 0) return false;
-  const slot = await sql(
-    `update mt5_demo_state set last_order_ms = $1 where id = 'default' and enabled and last_order_ms <= $2 returning id`,
-    [now, now - DEMO_LIMITS.cooldownSec * 1000],
-  );
-  if (slot.length === 0) {
-    await sql(`delete from mt5_demo_orders where id = $1 and status = 'queued'`, [id]);
-    return false;
+  await sql(`delete from mt5_demo_orders where created_at_ms < $1 and status <> 'filled'`, [now - 30 * 86_400_000]);
+  return rows.length > 0;
+}
+
+/** The app settled these notices, so the demo positions follow. */
+export async function exitDemoSignals(exits: { noticeId: string; reason: "tp" | "sl" }[], now = Date.now()) {
+  for (const e of exits) {
+    await sql(
+      `update mt5_demo_orders set exit_reason = $2, updated_at_ms = $3,
+         reason = case when status = 'queued' then 'settled' else reason end,
+         status = case when status = 'queued' then 'expired' else status end
+       where id = $1 and status in ('queued', 'sent', 'filled')`,
+      [idFor(e.noticeId), e.reason, now],
+    );
   }
-  await sql(`delete from mt5_demo_orders where created_at_ms < $1`, [now - 30 * 86_400_000]);
-  return true;
 }
 
 async function expireOld(now: number) {
+  const cutoff = now - DEMO_LIMITS.maxSignalAgeSec * 1000;
   await sql(
-    `update mt5_demo_orders set status = 'expired', reason = 'stale', updated_at_ms = $1
+    `update mt5_demo_orders set status = 'expired', updated_at_ms = $1,
+       reason = case when (select last_seen_ms from mt5_demo_state where id = 'default') < created_at_ms then 'offline' else 'stale' end
      where status = 'queued' and created_at_ms < $2`,
-    [now, now - DEMO_LIMITS.maxSignalAgeSec * 1000],
+    [now, cutoff],
   );
 }
 
 export async function demoStatus(now = Date.now()) {
   await expireOld(now);
   const r = await loadState();
-  const orders = await sql<Row>(`select * from mt5_demo_orders order by created_at_ms desc limit 10`);
+  const orders = await sql<Row>(`select * from mt5_demo_orders order by created_at_ms desc, id limit 100`);
   return {
     installed: (await storedKey()) != null,
     enabled: r.enabled === true,
@@ -114,18 +127,23 @@ export async function demoStatus(now = Date.now()) {
     state: DEMO_EA_STATES[String(r.ea_state)] ?? null,
     positions: Number(r.positions),
     dayPnlJpy: Number(r.day_pnl_jpy),
-    orders: orders.map((o) => ({
-      id: String(o.id),
-      side: o.side,
-      entry: Number(o.entry),
-      stopLoss: Number(o.stop_loss),
-      takeProfit: Number(o.take_profit),
-      lots: o.lots != null ? Number(o.lots) : Number(o.units) / DEMO_LIMITS.unitsPerLot,
-      fillPrice: o.fill_price != null ? Number(o.fill_price) : null,
-      status: o.status,
-      reason: o.reason ? (DEMO_REASONS[String(o.reason)] ?? null) : null,
-      at: Number(o.created_at_ms),
-    })),
+    orders: orders.map((o) => {
+      const lost = o.status === "sent" && Number(o.updated_at_ms) < now - 60_000;
+      const reason = lost ? "no_reply" : o.reason;
+      return {
+        id: String(o.id),
+        title: String(o.title),
+        side: o.side,
+        entry: Number(o.entry),
+        stopLoss: Number(o.stop_loss),
+        takeProfit: Number(o.take_profit),
+        fillPrice: o.fill_price != null ? Number(o.fill_price) : null,
+        status: lost ? "rejected" : o.status,
+        exit: o.exit_reason,
+        reason: reason ? (DEMO_REASONS[String(reason)] ?? null) : null,
+        at: Number(o.created_at_ms),
+      };
+    }),
   };
 }
 
@@ -134,14 +152,15 @@ const num = (v: unknown, lo: number, hi: number) =>
   typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : null;
 const known = (map: Record<string, string>, v: unknown) =>
   typeof v === "string" && Object.prototype.hasOwnProperty.call(map, v) ? v : null;
+const isTicket = (v: unknown): v is string => typeof v === "string" && /^[1-9][0-9]{0,19}$/.test(v);
 
 /** Records the EA's report and answers in `key=value` lines. */
 export async function syncDemo(body: Record<string, unknown>, now = Date.now()): Promise<string> {
   const mode = body.mode === "demo" || body.mode === "real" || body.mode === "contest" ? body.mode : "offline";
   const tag = mode !== "offline" && typeof body.account === "string" && /^[0-9a-f]{16,64}$/.test(body.account) ? body.account : null;
   const login = str(body.login, 32);
-  let state = known(DEMO_EA_STATES, body.state) ?? "off";
-  const positions = Math.round(num(body.positions, 0, 1000) ?? 0);
+  let state = known(DEMO_EA_STATES, body.state) ?? "offline";
+  const positions = Math.round(num(body.positions, 0, 10000) ?? 0);
 
   const before = await loadState();
   const sameAccount = tag != null && tag === before.bound_account && mode === "demo";
@@ -150,18 +169,19 @@ export async function syncDemo(body: Record<string, unknown>, now = Date.now()):
     await sql(`update mt5_demo_state set enabled = false, close_all = false where id = 'default'`);
     await cancelQueued(now);
     state = "other_account";
-  } else if (!before.enabled && before.ea_state === "other_account" && tag === before.account_tag && state === "off") {
+  } else if (!before.enabled && before.ea_state === "other_account" && tag === before.account_tag) {
     state = "other_account";
   }
 
-  const res = (body.result ?? null) as Record<string, unknown> | null;
-  if (res && typeof res.id === "string" && /^[0-9a-f]{20}$/.test(res.id)) {
+  const results = Array.isArray(body.results) ? (body.results.slice(0, MAX_BATCH) as Record<string, unknown>[]) : [];
+  for (const res of results) {
+    if (!res || typeof res.id !== "string" || !/^[0-9a-f]{20}$/.test(res.id)) continue;
     const filled = res.ok === true;
     await sql(
-      `update mt5_demo_orders set status = $2, reason = $3, lots = $4, fill_price = $5, updated_at_ms = $6
+      `update mt5_demo_orders set status = $2, reason = $3, ticket = $4, fill_price = $5, updated_at_ms = $6
        where id = $1 and status = 'sent'`,
       [res.id, filled ? "filled" : "rejected", filled ? null : (known(DEMO_REASONS, res.reason) ?? "broker"),
-        filled ? num(res.lots, 0, 100) : null, filled ? num(res.price, 0, 1000) : null, now],
+        filled && isTicket(res.ticket) ? res.ticket : null, filled ? num(res.price, 0, 100000) : null, now],
     );
   }
 
@@ -170,7 +190,7 @@ export async function syncDemo(body: Record<string, unknown>, now = Date.now()):
        positions = $6, day_pnl_jpy = $7, last_seen_ms = $8
      where id = 'default' returning enabled, close_all, bound_account`,
     [tag, mode, login ? maskMt5Login(login) : null, str(body.server, 80) || null, state, positions,
-      num(body.dayPnl, -1e9, 1e9) ?? 0, now],
+      num(body.dayPnl, -1e10, 1e10) ?? 0, now],
   );
 
   await expireOld(now);
@@ -178,21 +198,33 @@ export async function syncDemo(body: Record<string, unknown>, now = Date.now()):
   const enabled = r.enabled === true && bound;
   const lines = [`enabled=${enabled ? 1 : 0}`, `close=${bound && r.close_all === true ? 1 : 0}`];
 
-  if (enabled && state === "ready") {
+  if (bound && Array.isArray(body.open)) {
+    const open = body.open.filter(isTicket).slice(0, 500);
+    const held = await sql<Row>(`select id, ticket, exit_reason from mt5_demo_orders where status = 'filled' and ticket is not null`);
+    for (const o of held) {
+      if (o.ticket != null && open.includes(String(o.ticket))) {
+        if (o.exit_reason) lines.push(`exit=${o.ticket}`);
+      } else {
+        await sql(`update mt5_demo_orders set status = 'closed', updated_at_ms = $2 where id = $1`, [o.id, now]);
+      }
+    }
+  }
+
+  if (enabled) {
     // Claimed once and never redelivered, so a lost reply cannot double an order.
-    const [o] = await sql<Row>(
+    // Sent even when the EA cannot trade, so it reports the reason.
+    const claimed = await sql<Row>(
       `update mt5_demo_orders set status = 'sent', updated_at_ms = $1
-       where status = 'queued' and id = (select id from mt5_demo_orders where status = 'queued' order by created_at_ms limit 1)
+       where status = 'queued' and id in (select id from mt5_demo_orders where status = 'queued' order by created_at_ms limit $2)
          and exists (select 1 from mt5_demo_state where id = 'default' and enabled)
        returning *`,
-      [now],
+      [now, MAX_BATCH],
     );
-    if (o) {
+    claimed.sort((a, b) => Number(a.created_at_ms) - Number(b.created_at_ms));
+    for (const o of claimed) {
       const ttl = Math.floor(DEMO_LIMITS.maxSignalAgeSec - (now - Number(o.created_at_ms)) / 1000);
-      lines.push(
-        `id=${o.id}`, `symbol=${DEMO_LIMITS.symbol}`, `side=${o.side}`, `entry=${Number(o.entry).toFixed(3)}`,
-        `sl=${Number(o.stop_loss).toFixed(3)}`, `tp=${Number(o.take_profit).toFixed(3)}`, `units=${o.units}`, `ttl=${ttl}`,
-      );
+      const px = (v: unknown) => Number(v).toFixed(5);
+      lines.push(`order=${[o.id, DEMO_LIMITS.symbol, o.side, px(o.entry), px(o.stop_loss), px(o.take_profit), ttl].join(",")}`);
     }
   }
   return lines.join("\n") + "\nend=1\n";

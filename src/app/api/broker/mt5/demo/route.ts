@@ -10,13 +10,13 @@ export const maxDuration = 60;
 const reply = (body: string, status = 200) =>
   new Response(body, { status, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
 
-/** Demo EA sync: reports status and results, receives at most one demo order. */
+/** Demo EA sync: reports status and results, receives demo orders and exits. */
 export async function POST(req: Request) {
   if (!(await demoKeyValid(req))) return reply("unauthorized", 401);
   if ((await takeAttempt("mt5-demo-sync", 30, 60_000)) == null) return reply("rate_limited", 429);
-  if (Number(req.headers.get("content-length") ?? 0) > 4000) return reply("too_large", 413);
+  if (Number(req.headers.get("content-length") ?? 0) > 20000) return reply("too_large", 413);
   const raw = await req.text();
-  if (raw.length > 4000) return reply("too_large", 413);
+  if (raw.length > 20000) return reply("too_large", 413);
   let body: unknown;
   try {
     body = JSON.parse(raw);

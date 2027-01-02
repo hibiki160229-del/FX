@@ -47,7 +47,7 @@ OANDA JP の **REST** は Gold＋プロ＋NY残高¥25万が必要です。Gold 
 
 ### デモ口座の自動売買
 
-デスクの「デモ自動売買」から別の EA（`mt5/MoneyGameDemo.mq5`）を入れます。初期状態はオフで、サーバーが計算したシグナルだけを専用キュー（`mt5_demo_orders`）に積みます。EA は `ACCOUNT_TRADE_MODE_DEMO` 以外では発注しません。本番用の `AUTO_TRADE_HARD_OFF` と既存の接続はそのままです。アプリの 1 lot（¥30,000）は 1 円の値動きで ¥30,000 の損益になるため、30,000 通貨 = 0.30 ロットに対応させています。制限値は `src/lib/broker/mt5-demo-config.ts`。EA を編集したら `node scripts/gen-mt5-demo.mjs` を実行し、`npx tsx scripts/smoke-mt5-demo.ts` で確認します。
+デスクの「デモ自動売買」から別の EA（`mt5/MoneyGameDemo.mq5`）を入れます。初期状態はオフです。新しく記録されたお知らせ（サーバー計算分と、ログイン中のデスクから届いた分）を同じ方向・損切り・利確のまま専用キュー（`mt5_demo_orders`）に積み、アプリ側で決済されたら EA も決済します。EA は `ACCOUNT_TRADE_MODE_DEMO` 以外では発注しません。本番用の `AUTO_TRADE_HARD_OFF` と既存の接続はそのままです。アプリの 1 lot（¥30,000）は 1 円の値動きで ¥30,000 の損益になるため、30,000 通貨 = 0.30 ロットに対応させています。設定値は `src/lib/broker/mt5-demo-config.ts`。EA を編集したら `node scripts/gen-mt5-demo.mjs` を実行し、`npx tsx scripts/smoke-mt5-demo.ts` で確認します。
 
 ## OANDA 口座モード（デモ ⇄ 本口座・REST 任意）
 

@@ -11,21 +11,22 @@ create table if not exists mt5_demo_state (
   ea_state text,
   positions integer not null default 0,
   day_pnl_jpy double precision not null default 0,
-  last_seen_ms bigint not null default 0,
-  last_order_ms bigint not null default 0
+  last_seen_ms bigint not null default 0
 );
 insert into mt5_demo_state (id) values ('default') on conflict (id) do nothing;
 
 create table if not exists mt5_demo_orders (
   id text primary key,
+  notice_id text not null,
+  title text not null default '',
   side text not null check (side in ('buy', 'sell')),
   entry double precision not null,
   stop_loss double precision not null,
   take_profit double precision not null,
-  units integer not null,
-  status text not null check (status in ('queued', 'sent', 'filled', 'rejected', 'expired')),
+  status text not null check (status in ('queued', 'sent', 'filled', 'closed', 'rejected', 'expired')),
+  ticket text,
+  exit_reason text,
   reason text,
-  lots double precision,
   fill_price double precision,
   created_at_ms bigint not null,
   updated_at_ms bigint not null
