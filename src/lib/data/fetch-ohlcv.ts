@@ -5,6 +5,7 @@ import {
   isTwelveDataConfigured,
 } from "@/lib/providers/twelve-data";
 import type { PriceSourceId } from "@/lib/providers/types";
+import { cleanBars } from "@/lib/realtime/market-hours";
 import { generateMockOhlcv } from "./mock-ohlcv";
 
 /**
@@ -105,10 +106,11 @@ async function fetchYahooOhlcv(
       volume: q.volume?.[i] ?? 0,
     });
   }
-  if (bars.length < 40) throw new Error("too few bars");
+  const cleaned = cleanBars(bars, interval);
+  if (cleaned.length < 40) throw new Error("too few bars");
 
   return {
-    bars,
+    bars: cleaned,
     source: "yahoo",
     pair: "USD/JPY",
     interval,

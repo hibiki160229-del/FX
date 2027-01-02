@@ -16,6 +16,8 @@ export const DEMO_FRESH_MS = 60_000;
 
 export const DEMO_REASONS: Record<string, string> = {
   not_demo: "デモ口座ではありません",
+  market_closed: "為替市場が休場中でした",
+  stale_quote: "アプリの価格データが古くなっていました",
   stale: "MT5 が2分以内に受け取れませんでした",
   offline: "MT5 が接続されていませんでした",
   duplicate: "同じシグナルは処理済みです",

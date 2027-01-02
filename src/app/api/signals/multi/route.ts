@@ -14,6 +14,7 @@ import {
   barsForLiveEval,
   intervalBarSeconds,
 } from "@/lib/realtime/apply-live-mark";
+import { canFireSignals } from "@/lib/realtime/market-hours";
 import { collectMultiTfHints } from "@/lib/signals";
 import { deskUnauthorizedBody, requireDeskAccess } from "@/lib/server/auth";
 import type { SignalHint } from "@/lib/types";
@@ -58,7 +59,7 @@ export async function GET(req: Request) {
         : undefined;
     for (const [interval, tfHints] of byInterval) {
       const pack = series.find((s) => s.interval === interval);
-      if (!pack) continue;
+      if (!pack || pack.source === "sample" || !canFireSignals(quote, pack.bars, interval)) continue;
       const bars = barsForLiveEval(
         pack.bars,
         quote,

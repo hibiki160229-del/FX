@@ -49,9 +49,9 @@ import {
   type FixedPnlLocalRow,
 } from "@/lib/pnl/fixed-storage";
 import type { FloatingPnlState } from "@/lib/push/floating-pnl-store";
+import { canFireSignals, marketState } from "@/lib/realtime/market-hours";
 import {
   DESK_CHART_MAX_BARS,
-  DESK_FRESH_MS,
   DESK_HIDDEN_POLL_MS,
   DESK_OHLCV_INTERVAL,
   DESK_OHLCV_RANGE,
@@ -59,7 +59,6 @@ import {
   DESK_RECENT_HIDDEN_POLL_MS,
   DESK_RECENT_POLL_MS,
   intervalLabelJa,
-  LIVE_FRESH_MS,
   LIVE_HIDDEN_POLL_MS,
   LIVE_POLL_MS,
   MULTI_TF_SIGNAL_POLL_MS,
@@ -112,6 +111,7 @@ function ohlcvSourceLabel(source: OhlcvPayload["source"]) {
 
 export function TradingDesk({ initial }: Props) {
   const [payload, setPayload] = useState(initial);
+  const [clockSkew, setClockSkew] = useState(0);
   const [liveQuote, setLiveQuote] = useState<LiveQuote | null>(null);
   const [providerStatus, setProviderStatus] = useState<ProviderStatus | null>(
     null,
@@ -412,11 +412,20 @@ export function TradingDesk({ initial }: Props) {
     }
     return merged.sort((a, b) => b.strength - a.strength);
   }, [chartHints, multiTfHints]);
+  const marketNow = now + clockSkew;
+  // Before the first quote arrives, the newest bar stands in for it.
+  const lastBar = payload.bars.at(-1);
+  const marketQuote = liveQuote ?? (lastBar ? { time: lastBar.time * 1000 } : null);
+  const market = marketState(marketQuote, marketNow);
+  const chartCanFire =
+    payload.source !== "sample" &&
+    canFireSignals(liveQuote, payload.bars, payload.interval || DESK_OHLCV_INTERVAL, marketNow);
   const chartEntryAlerts = deskFire.alerts;
   const entryAlerts = useMemo(() => {
-    const seen = new Set(chartEntryAlerts.map((a) => a.id));
+    if (market === "closed") return [];
     // Desk 1m path first (sticky/shared fire), then multi-TF extras.
-    const merged = [...chartEntryAlerts];
+    const merged = chartCanFire ? [...chartEntryAlerts] : [];
+    const seen = new Set(merged.map((a) => a.id));
     for (const a of multiTfAlerts) {
       if (!seen.has(a.id)) {
         seen.add(a.id);
@@ -430,18 +439,15 @@ export function TradingDesk({ initial }: Props) {
       blockedSides,
       ruleBtLookup,
     });
-  }, [chartEntryAlerts, multiTfAlerts, remoteFloating, ruleBtLookup]);
+  }, [market, chartCanFire, chartEntryAlerts, multiTfAlerts, remoteFloating, ruleBtLookup]);
   const bias = latestBias(hints);
   const chartBars = useMemo(() => {
     if (liveBars.length <= DESK_CHART_MAX_BARS) return liveBars;
     return liveBars.slice(-DESK_CHART_MAX_BARS);
   }, [liveBars]);
 
-  const quoteAgeMs = liveQuote ? now - liveQuote.time : Number.POSITIVE_INFINITY;
-  const quoteLive = Boolean(liveQuote && quoteAgeMs <= LIVE_FRESH_MS);
-  const ohlcvAgeMs = now - payload.asOf;
-  const ohlcvLive = ohlcvAgeMs <= DESK_FRESH_MS;
-  const isLive = quoteLive || ohlcvLive;
+  const isLive = market === "open";
+  const quoteLive = isLive && liveQuote != null;
   const updatedAt = liveQuote?.time ?? payload.asOf;
   const intervalJa = intervalLabelJa(payload.interval);
 
@@ -489,6 +495,9 @@ export function TradingDesk({ initial }: Props) {
       }
       const json = (await res.json()) as OhlcvPayload;
       setPayload(json);
+      // Judge freshness on the server's clock when this device's is far off.
+      const skew = json.asOf - Date.now();
+      setClockSkew(Math.abs(skew) > 90_000 ? skew : 0);
       setPollError(null);
     } catch {
       setPollError("相場データの取得に失敗しました");
@@ -659,7 +668,9 @@ export function TradingDesk({ initial }: Props) {
         : "ライブ"
     : isLive
       ? "ライブ"
-      : "遅延";
+      : market === "closed"
+        ? "休場"
+        : "遅延";
 
   const feedNote =
     providerStatus?.detailJa ??

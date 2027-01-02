@@ -4,9 +4,12 @@ import { readFileSync } from "node:fs";
 import { AUTO_TRADE_HARD_OFF, DEFAULT_LIVE_LOT_JPY } from "../src/lib/broker/config";
 import { DEMO_LIMITS as L } from "../src/lib/broker/mt5-demo-config";
 import { DEMO_EA_SOURCE } from "../src/lib/broker/mt5-demo-source";
+import { clearMarketCaches, mockMarket, WEEKDAY, WEEKEND } from "./mock-market";
 import { pricePnlJpy } from "../src/lib/paper/pnl";
 
 async function main() {
+  const market = mockMarket();
+  const at = (ms: number, quoteTime: number | null = null) => { market.now = ms; market.quoteTime = quoteTime; clearMarketCaches(); };
   process.env.DESK_PASSWORD = "smoke-desk-password";
   const demo = await import("../src/lib/broker/mt5-demo");
   const { issueMt5BridgeToken, requireMt5BridgeToken } = await import("../src/lib/broker/mt5-token");
@@ -92,9 +95,24 @@ async function main() {
   await sync({ results: [{ id: id3, ok: false, reason: "margin" }] });
   assert.match((await demo.demoStatus()).orders.find((o) => o.id === id3)!.reason!, /証拠金/);
   const t2 = now + 400_000;
+  at(t2);
   assert.equal(await demo.queueDemoSignal(sig("s4"), t2), true);
   assert.doesNotMatch(await demo.syncDemo(acct, t2 + 200_000), /order=/);
   assert.equal((await demo.demoStatus(t2 + 200_000)).orders[0].status, "expired");
+
+  // Closed market and stale quotes are skipped server-side.
+  const t4 = now + 700_000;
+  at(t4, t4 - 600_000);
+  assert.equal(await demo.queueDemoSignal(sig("old-quote"), t4), false);
+  assert.match((await demo.demoStatus(t4)).orders[0].reason!, /価格データ/);
+  at(t4);
+  assert.equal(await demo.queueDemoSignal(sig("late-quote"), t4), true);
+  at(t4, t4 - 600_000);
+  assert.doesNotMatch(await demo.syncDemo(acct, t4), /order=/);
+  at(WEEKEND);
+  assert.equal(await demo.queueDemoSignal(sig("weekend")), false);
+  assert.match((await demo.demoStatus()).orders[0].reason!, /休場/);
+  at(WEEKDAY);
 
   // Kill switch.
   assert.equal(await demo.queueDemoSignal(sig("s5")), true);
@@ -113,6 +131,7 @@ async function main() {
   assert.equal((await ea(req(acct, { "x-mt5-demo-key": key }))).status, 401);
   assert.notEqual(await download(), key);
   console.log("mt5 demo smoke ok");
+  process.exit(0);
 }
 
 main().catch((e) => {

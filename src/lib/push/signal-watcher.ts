@@ -32,6 +32,7 @@ import {
   getRuleSetForInterval,
   type MultiTfBars,
 } from "@/lib/signals";
+import { canFireSignals } from "@/lib/realtime/market-hours";
 import { loadFloatingPnlState } from "./floating-pnl-store";
 import { sendPushToAll } from "./send";
 import {
@@ -163,6 +164,9 @@ type AnnounceStats = {
 async function announceAlerts(
   alertsByInterval: Array<{ interval: string; alerts: EntryAlert[] }>,
 ): Promise<AnnounceStats> {
+  if (!alertsByInterval.some((a) => a.alerts.length > 0)) {
+    return { fired: 0, pushed: 0, hintsSeen: 0, alertsBuilt: 0 };
+  }
   const existingNotices = await listServerNotices();
   const floating = await loadFloatingPnlState();
   const blockedSides = sidesBlockedByOpenFloats(floating?.signals ?? []);
@@ -270,6 +274,7 @@ async function desk1mAlerts() {
   // Never announce signals computed from generated sample prices.
   if (payload.bars.length < 40 || payload.source === "sample") return null;
   const quote = await resolveLiveQuote();
+  if (!canFireSignals(quote, payload.bars, DESK_OHLCV_INTERVAL)) return null;
   const ruleSet = await desk1mRuleSet();
   const opts = {
     bars: payload.bars,
@@ -409,7 +414,9 @@ async function runSignalWatch(): Promise<SignalTickResult> {
     within(desk1mAlerts(), SCAN_BUDGET_MS, null),
   ]);
   const series = all.filter((s) => s.source !== "sample");
-  const hints = evaluateMultiTfSignals(series);
+  // `series` still reports available data to cron while the market is closed.
+  const live = series.filter((s) => canFireSignals(quote, s.bars, s.interval));
+  const hints = evaluateMultiTfSignals(live);
   const hintsSeen = hints.length + (desk?.hints.length ?? 0);
   const byInterval = new Map<string, typeof hints>();
   for (const h of hints) {
@@ -424,7 +431,7 @@ async function runSignalWatch(): Promise<SignalTickResult> {
   if (desk && desk.alerts.length > 0) {
     alertsByInterval.push({ interval: DESK_OHLCV_INTERVAL, alerts: desk.alerts });
   }
-  for (const pack of series) {
+  for (const pack of live) {
     const interval = pack.interval;
     const tfHints = byInterval.get(interval) ?? [];
     if (pack.bars.length < 30) continue;
