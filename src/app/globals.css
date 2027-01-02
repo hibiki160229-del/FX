@@ -3378,6 +3378,22 @@ button.pnl__fixed-calendar-cell:focus-visible {
   padding-left: 1.4rem;
 }
 
+.mt5-demo {
+  flex: 1 1 100%;
+  min-width: 0;
+  line-height: 1.7;
+}
+
+.mt5-demo p,
+.mt5-demo ul {
+  margin: 0;
+}
+
+.mt5-demo ul {
+  list-style: disc;
+  padding-left: 1.4rem;
+}
+
 .mt5-connect code {
   margin: 0 0.3rem;
   overflow-wrap: anywhere;

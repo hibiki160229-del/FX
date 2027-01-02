@@ -10,6 +10,7 @@ import {
   type EntryAlert,
   type RuleBtSnapshot,
 } from "@/lib/alerts";
+import { queueDemoSignal } from "@/lib/broker/mt5-demo";
 import { ensureAnalysisStoreHydrated } from "@/lib/analysis/server-store";
 import type { RuleId } from "@/lib/signals";
 import { fetchUsdJpyOhlcv } from "@/lib/data/fetch-ohlcv";
@@ -176,6 +177,12 @@ async function announceAlerts(
   );
   const keepIds = new Set(resolved.map((a) => a.id));
   const candidates = flat.filter((row) => keepIds.has(row.alert.id));
+
+  // Independent of notice dedupe: an open browser may have posted this alert first.
+  for (const { interval, alert } of candidates) {
+    const queued = await queueDemoSignal(alert, intervalBarSeconds(interval)).catch(() => false);
+    if (queued) break;
+  }
 
   const knownIds = new Set(existingNotices.map((n) => n.id));
   const now = Date.now();

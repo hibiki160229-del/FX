@@ -45,6 +45,10 @@ OANDA JP の **REST** は Gold＋プロ＋NY残高¥25万が必要です。Gold 
 
 **`AUTO_TRADE_HARD_OFF` はコード上 true** — 心拍・接続 UI のみ有効。実注文キューはハードオフ解除後です。接続キーはサーバーが生成し、ハッシュだけを保存します。
 
+### デモ口座の自動売買
+
+デスクの「デモ自動売買」から別の EA（`mt5/MoneyGameDemo.mq5`）を入れます。初期状態はオフで、サーバーが計算したシグナルだけを専用キュー（`mt5_demo_orders`）に積みます。EA は `ACCOUNT_TRADE_MODE_DEMO` 以外では発注しません。本番用の `AUTO_TRADE_HARD_OFF` と既存の接続はそのままです。アプリの 1 lot（¥30,000）は 1 円の値動きで ¥30,000 の損益になるため、30,000 通貨 = 0.30 ロットに対応させています。制限値は `src/lib/broker/mt5-demo-config.ts`。EA を編集したら `node scripts/gen-mt5-demo.mjs` を実行し、`npx tsx scripts/smoke-mt5-demo.ts` で確認します。
+
 ## OANDA 口座モード（デモ ⇄ 本口座・REST 任意）
 
 デスクで **耐久な有効口座** を切替できます（REST プローブ用・任意）。既定は **デモ口座**。切替は接続先の選択のみで、**自動売買はハードオフ**のままです。チャートの主配信は Yahoo のままです。
@@ -87,6 +91,8 @@ OANDA JP の **REST** は Gold＋プロ＋NY残高¥25万が必要です。Gold 
 | `GET /api/desk/session` | デスク UI が解除済みか |
 | `POST /api/desk/unlock` | `DESK_PASSWORD` をサーバーで照合し、httpOnly Cookie を発行 |
 | `GET`/`POST /api/desk/mt5` | MT5 接続状態の確認と接続ファイルの発行・解除 |
+| `GET`/`POST /api/desk/mt5-demo` | デモ自動売買の状態・開始・停止・ファイル取得 |
+| `POST /api/broker/mt5/demo` | デモ EA の同期（デモ専用キー） |
 | `POST /api/broker/mt5/heartbeat` | ブリッジ心拍（デスクで発行した接続キー） |
 | `GET /api/broker/mt5/intents` | ブリッジがインテントを claim（hard-off 時は空） |
 | `POST /api/broker/mt5/intents/[id]/ack` | 発注結果の ack/fail |
