@@ -1,5 +1,6 @@
 "use client";
 
+import { solveUnlockChallenge, type UnlockChallenge, type UnlockProof } from "@/lib/unlock-proof";
 import { FormEvent, useState } from "react";
 
 /** Login form. The server decides whether to render the desk. */
@@ -13,17 +14,20 @@ export function DeskGate({ passwordConfigured }: { passwordConfigured: boolean }
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/desk/unlock", {
+      const send = (proof?: UnlockProof) => fetch("/api/desk/unlock", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         credentials: "same-origin",
         cache: "no-store",
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ password, proof }),
       });
-      const json = (await res.json().catch(() => null)) as {
-        ok?: boolean;
-        messageJa?: string;
-      } | null;
+      type Reply = ({ ok?: boolean; messageJa?: string; error?: string } & Partial<UnlockChallenge>) | null;
+      let res = await send();
+      let json = (await res.json().catch(() => null)) as Reply;
+      if (json?.error === "proof_required" && json.challenge && json.bits) {
+        res = await send(await solveUnlockChallenge({ challenge: json.challenge, bits: json.bits }));
+        json = (await res.json().catch(() => null)) as Reply;
+      }
       if (res.ok && json?.ok === true) {
         window.location.reload();
         return;

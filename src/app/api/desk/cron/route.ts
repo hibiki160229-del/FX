@@ -9,7 +9,7 @@ const reply = (body: unknown, status = 200) =>
 
 async function owner(req: Request) {
   const auth = await requireDeskAccess(req);
-  return auth.ok && (auth.via === "desk_password" || auth.via === "identity");
+  return auth.ok && auth.via === "desk_password";
 }
 
 export async function GET(req: Request) {

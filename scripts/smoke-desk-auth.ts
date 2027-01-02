@@ -1,5 +1,5 @@
 /**
- * Smoke: desk APIs fail closed for strangers; admin token still works.
+ * Smoke: desk APIs fail closed for strangers and for the admin token.
  * Identity path is covered by getIdentity + local DEV_VIEWER when
  * CURSOR_APP_ID is unset; this script forces fail-closed with CURSOR_APP_ID set.
  *
@@ -45,8 +45,7 @@ async function main() {
   const keepalive = await requireDeskAccess(
     req({ "x-enmyaku-admin-token": process.env.ENMYAKU_KEEPALIVE_TOKEN! }),
   );
-  assert.equal(keepalive.ok, true);
-  assert.equal(keepalive.via, "admin_token");
+  assert.equal(keepalive.ok, false);
 
   const privileged = await requirePrivilegedAccess(
     req({ "x-enmyaku-admin-token": process.env.ENMYAKU_KEEPALIVE_TOKEN! }),

@@ -138,7 +138,7 @@ function parseSyncNotice(raw: unknown): SyncNotice | null {
  * PC desk announces → persist server お知らせ + Web Push so phone NoticeFeed
  * / push receive the same event (localStorage alone is per-device).
  *
- * Auth: signed-in owner identity, or dedicated ENMYAKU_* / keepalive token.
+ * Auth: desk session created with DESK_PASSWORD.
  * Unauthenticated strangers cannot persist notices or fan out Web Push.
  * Rate limits still apply.
  *
