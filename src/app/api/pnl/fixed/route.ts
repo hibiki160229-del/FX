@@ -3,14 +3,12 @@ import {
   takeRateLimit,
 } from "@/lib/analysis/rate-limit";
 import {
-  clearFixedPnlSnapshots,
   getFixedPnlWipeEpoch,
   listFixedPnlSnapshots,
 } from "@/lib/push/fixed-pnl-store";
 import { settleIfStale } from "@/lib/push/signal-watcher";
 import {
   deskUnauthorizedBody,
-  requireAdminToken,
   requireDeskAccess,
 } from "@/lib/server/auth";
 import { NextResponse } from "next/server";
@@ -78,25 +76,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, wipeEpoch, count: items.length, upserted: 0 });
   } catch {
     return NextResponse.json({ error: "bad_request" }, { status: 400 });
-  }
-}
-
-/**
- * Admin wipe: delete all frozen rows + bump wipeEpoch so clients drop
- * localStorage catch-up (clears mixed ¥100k / ¥30k leftovers).
- */
-export async function DELETE(req: Request) {
-  const auth = requireAdminToken(req);
-  if (!auth.ok) {
-    return NextResponse.json(
-      { ok: false, error: "admin authorization required", reason: auth.reason },
-      { status: auth.reason === "admin_token_not_configured" ? 403 : 401 },
-    );
-  }
-  try {
-    const result = await clearFixedPnlSnapshots();
-    return NextResponse.json({ ok: true, ...result });
-  } catch {
-    return NextResponse.json({ ok: false, error: "wipe_failed" }, { status: 500 });
   }
 }

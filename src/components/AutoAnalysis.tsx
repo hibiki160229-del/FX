@@ -2,10 +2,8 @@
 
 import {
   ANALYSIS_INTERVAL_MS,
-  ANALYSIS_KEEPALIVE_MS,
   ANALYSIS_STATUS_POLL_MS,
   augmentRankedWithDeskLive,
-  defaultCandidateSelection,
   displayRankedCandidates,
   hydrateCandidateSelection,
   isCandidateChecked,
@@ -107,7 +105,6 @@ export function AutoAnalysis({
   onRuleSetChange,
   rulesReady = true,
 }: Props) {
-  const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<AnalysisRunResult | null>(null);
   const [loop, setLoop] = useState<StatusPayload["loop"] | null>(null);
@@ -237,37 +234,6 @@ export function AutoAnalysis({
     }
   }, [applyServerRules]);
 
-  const keepaliveTick = useCallback(async () => {
-    try {
-      const res = await fetch("/api/analysis/tick", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      });
-      if (res.status === 403) return;
-      if (!res.ok) return;
-      const json = (await res.json()) as {
-        ran: boolean;
-        loop: AnalysisLoopSnapshot;
-      };
-      setLoop((prev) =>
-        prev
-          ? {
-              ...prev,
-              ...json.loop,
-              intervalMs: prev.intervalMs,
-              schedulerStarted: prev.schedulerStarted,
-            }
-          : null,
-      );
-      if (json.ran) {
-        await refreshStatus();
-      }
-    } catch {
-      // ignore keepalive failures
-    }
-  }, [refreshStatus]);
-
   useEffect(() => {
     if (!rulesReady) return;
 
@@ -291,19 +257,14 @@ export function AutoAnalysis({
     // with a stale server pack from before this session. Wait until
     // rulesReady so we never PUT DEFAULT_RULE_SET before localStorage loads.
     void syncRulesToServer(ruleSetRef.current)
-      .then(() => refreshStatus())
-      .then(() => keepaliveTick());
+      .then(() => refreshStatus());
 
     const statusId = window.setInterval(() => {
       void refreshStatus();
     }, ANALYSIS_STATUS_POLL_MS);
-    const tickId = window.setInterval(() => {
-      void keepaliveTick();
-    }, ANALYSIS_KEEPALIVE_MS);
     const clockId = window.setInterval(() => setNow(Date.now()), 10_000);
     return () => {
       window.clearInterval(statusId);
-      window.clearInterval(tickId);
       window.clearInterval(clockId);
     };
     // Arm once after localStorage hydrate; callbacks stay stable via refs.
@@ -322,85 +283,6 @@ export function AutoAnalysis({
       return next;
     });
   }, [rulesReady, ruleSet, result]);
-
-  const runManual = async () => {
-    setRunning(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/analyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          range: "3mo",
-          interval: "1h",
-          includeWeb: true,
-          autoPromote: true,
-        }),
-      });
-      if (!res.ok) {
-        if (res.status === 403) {
-          throw new Error("管理トークンが必要です（公開モード保護中）");
-        }
-        const j = (await res.json().catch(() => null)) as {
-          error?: string;
-          loop?: AnalysisLoopSnapshot;
-        } | null;
-        if (j?.loop) {
-          setLoop((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  ...j.loop!,
-                  intervalMs: prev.intervalMs,
-                  schedulerStarted: prev.schedulerStarted,
-                }
-              : null,
-          );
-        }
-        throw new Error(j?.error ?? `分析に失敗しました (${res.status})`);
-      }
-      const json = (await res.json()) as AnalysisRunResult & {
-        loop?: AnalysisLoopSnapshot;
-        throttled?: boolean;
-      };
-      setResult(json);
-      saveLastAnalysis(json);
-      if (json.loop) {
-        applyServerRules(json.loop, json);
-        setLoop((prev) =>
-          prev
-            ? {
-                ...prev,
-                ...json.loop!,
-                intervalMs: prev.intervalMs,
-                schedulerStarted: prev.schedulerStarted,
-              }
-            : null,
-        );
-      } else {
-        const next = promoteSuggested(json.suggestedRuleSet);
-        onRuleSetChange(next);
-        selectedAsOf.current = json.asOf;
-        setSelected((prev) => {
-          const seeded = defaultCandidateSelection(json.ranked, next);
-          const merged = hydrateCandidateSelection(json.ranked, next, prev);
-          for (const id of seeded) merged.add(id);
-          saveSelectedCandidateIds(merged);
-          return merged;
-        });
-      }
-      showFlash(
-        json.throttled
-          ? "直近の分析結果を表示中（再実行クールダウン）"
-          : `再分析完了 — ${json.ranked.filter((r) => r.passed).length} 件通過・自動採用`,
-      );
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "分析エラー");
-    } finally {
-      setRunning(false);
-      void refreshStatus();
-    }
-  };
 
   const toggle = (id: string) => {
     setSelected((prev) => {
@@ -558,7 +440,7 @@ export function AutoAnalysis({
 
   const intervalMs = loop?.intervalMs ?? ANALYSIS_INTERVAL_MS;
   const intervalMin = Math.max(1, Math.round(intervalMs / 60_000));
-  const isBusy = running || loop?.state === "running";
+  const isBusy = loop?.state === "running";
   const nextLabel =
     loop?.nextRunAt != null
       ? loop.nextRunAt <= now
@@ -611,15 +493,6 @@ export function AutoAnalysis({
           サーバーが約 {intervalMin}{" "}
           分ごとに USD/JPY の時間足履歴でバックテスト→スコアリング→通過ルール自動採用を回します（チャートの1分足ポーリングとは別周期）。常時稼働のため、ワンショットの「自動分析」ボタンはありません。
         </p>
-        <button
-          type="button"
-          className="btn btn--ghost btn--sm auto__manual"
-          onClick={runManual}
-          disabled={isBusy}
-          title="デバッグ用。通常は不要です"
-        >
-          {isBusy ? "分析中…" : "手動で再評価"}
-        </button>
       </div>
 
       {flash && <p className="auto__flash">{flash}</p>}

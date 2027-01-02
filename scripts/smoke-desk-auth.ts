@@ -1,7 +1,5 @@
 /**
  * Smoke: desk APIs fail closed for strangers and for the admin token.
- * Identity path is covered by getIdentity + local DEV_VIEWER when
- * CURSOR_APP_ID is unset; this script forces fail-closed with CURSOR_APP_ID set.
  *
  * Usage:
  *   CURSOR_APP_ID=smoke-app ENMYAKU_KEEPALIVE_TOKEN=smoke-admin \
@@ -10,9 +8,7 @@
 import assert from "node:assert/strict";
 import { AUTO_TRADE_HARD_OFF, liveLotJpy } from "../src/lib/broker";
 import {
-  requireAdminToken,
   requireDeskAccess,
-  requirePrivilegedAccess,
 } from "../src/lib/server/auth";
 import {
   DESK_SESSION_COOKIE,
@@ -46,19 +42,6 @@ async function main() {
     req({ "x-enmyaku-admin-token": process.env.ENMYAKU_KEEPALIVE_TOKEN! }),
   );
   assert.equal(keepalive.ok, false);
-
-  const privileged = await requirePrivilegedAccess(
-    req({ "x-enmyaku-admin-token": process.env.ENMYAKU_KEEPALIVE_TOKEN! }),
-  );
-  assert.equal(privileged.ok, true);
-
-  const privilegedStranger = await requirePrivilegedAccess(req());
-  assert.equal(privilegedStranger.ok, false);
-
-  const adminOnly = requireAdminToken(
-    req({ authorization: `Bearer ${process.env.ENMYAKU_KEEPALIVE_TOKEN}` }),
-  );
-  assert.equal(adminOnly.ok, true);
 
   // Simulated Cursor identity must not open desk routes once CURSOR_APP_ID is set.
   const simulatedBlocked = await requireDeskAccess(req());
