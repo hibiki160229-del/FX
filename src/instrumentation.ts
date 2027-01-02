@@ -10,6 +10,9 @@ export async function register() {
     const { getVapidKeys } = await import("@/lib/push/vapid");
     const { startSignalWatcher } = await import("@/lib/push/signal-watcher");
     // Warm durable VAPID row before push routes / watcher fire
+    const { setTwelveCreditCounter } = await import("@/lib/providers/twelve-data/client");
+    const { hitCounter } = await import("@/lib/server/rate-counter");
+    setTwelveCreditCounter(async (key) => (await hitCounter(key, 2 * 86_400_000)).count);
     await getVapidKeys().catch(() => {});
     startAnalysisScheduler();
     startSignalWatcher();

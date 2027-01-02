@@ -12,6 +12,7 @@ export async function GET(req: Request) {
     {
       ok: true,
       unlocked: auth.ok,
+      canLogout: auth.via === "desk_password",
       passwordConfigured: isDeskPasswordConfigured(),
     },
     {

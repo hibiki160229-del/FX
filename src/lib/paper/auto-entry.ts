@@ -6,7 +6,10 @@ import {
 import { zoneAwarePnl } from "@/lib/paper/pnl";
 import { openMarket, type OpenMarketOpts } from "@/lib/paper/broker";
 import { isUsableMark } from "@/lib/paper/zones";
+import { fetchUsdJpyOhlcv } from "@/lib/data/fetch-ohlcv";
+import { firstBarHit, type SettleBar } from "@/lib/pnl/bar-settle";
 import { carryForwardFloatingSignals } from "@/lib/pnl/floating-carry";
+import { DESK_OHLCV_INTERVAL, DESK_OHLCV_RANGE } from "@/lib/realtime/config";
 import {
   getFixedPnlWipeEpoch,
   listFixedPnlSnapshots,
@@ -116,6 +119,7 @@ function fixedFromNotice(
   zone: "tp" | "sl",
   pnl: number,
   valuedAt: number,
+  settledAt = Date.now(),
 ): FixedPnlSnapshot {
   return {
     key: `sig:${n.id}`,
@@ -126,7 +130,7 @@ function fixedFromNotice(
     kind: "signal",
     side: n.side,
     valuedAt,
-    updatedAt: Date.now(),
+    updatedAt: settledAt,
     entryPrice: n.entryPrice,
   };
 }
@@ -160,6 +164,7 @@ function floatingFromNotice(
  */
 export async function manageOpenPaper(
   mark: number,
+  barSource?: string,
 ): Promise<ManagePaperResult> {
   const paper = await loadServerPaper();
   if (!isUsableMark(mark)) {
@@ -183,6 +188,18 @@ export async function manageOpenPaper(
   ]);
   const existingKeys = new Set(existing.map((r) => r.key));
 
+  const now = Date.now();
+  const since = prevFloating?.barsCheckedAt ?? prevFloating?.updatedAt ?? now;
+  const bars = barSource ? await loadSettleBars(since, now, barSource) : null;
+  // Without bars, keep the cursor so the next check covers this span.
+  const barsCheckedAt = bars ? now : barSource ? since : prevFloating?.barsCheckedAt;
+  const hitFor = (row: {
+    side: "long" | "short";
+    takeProfit: number;
+    stopLoss: number;
+    enteredAt: number;
+  }) => (bars ? firstBarHit({ ...row, since, bars, now }) : null);
+
   for (const n of notices) {
     if (!isOnOrAfterNoticeCutoff(n.receivedAt)) continue;
     // Pre-wipe notices must not float then vanish on TP/SL — same gate as 固定仮損益.
@@ -192,16 +209,17 @@ export async function manageOpenPaper(
     // mark pulls back out of the TP/SL band (that resurrect made the panel
     // flicker 出てくる/消える on every MTM tick around the level).
     if (existingKeys.has(key)) continue;
+    const hit = hitFor({ ...n, enteredAt: n.receivedAt });
     const z = zoneAwarePnl(
       n.side,
       n.entryPrice,
-      mark,
+      hit ? hit.price : mark,
       AUTO_SIGNAL_LOTS,
       n.takeProfit,
       n.stopLoss,
     );
     if (z.frozen && (z.zone === "tp" || z.zone === "sl")) {
-      snapshots.push(fixedFromNotice(n, z.zone, z.pnl, z.valuedAt));
+      snapshots.push(fixedFromNotice(n, z.zone, z.pnl, z.valuedAt, hit?.at));
       continue;
     }
     floatingSignals.push(floatingFromNotice(n, z.pnl, z.move, z.valuedAt));
@@ -220,6 +238,7 @@ export async function manageOpenPaper(
     fixedKeys: dropKeys,
     wipeEpoch,
     cutoffMs: NOTICE_FEED_FROM_MS,
+    hitFor: (row) => hitFor({ ...row, enteredAt: row.when }),
   });
   snapshots.push(...carried.newlyFrozen);
 
@@ -241,6 +260,7 @@ export async function manageOpenPaper(
   const floating = await saveFloatingPnlState({
     mark,
     updatedAt: Date.now(),
+    barsCheckedAt,
     signals: carried.signals,
     positions: [],
   });
@@ -270,5 +290,35 @@ export async function tickPaperManagement(): Promise<ManagePaperResult> {
       mark: null,
     };
   }
-  return manageOpenPaper(mark);
+  return manageOpenPaper(mark, quote!.source);
+}
+
+/**
+ * 1m bars since the last check, from the same provider as the live mark.
+ * Gaps older than the 1m history are filled with 15m bars.
+ */
+async function loadSettleBars(
+  since: number,
+  now: number,
+  source: string,
+): Promise<SettleBar[] | null> {
+  try {
+    const fine = await fetchUsdJpyOhlcv(DESK_OHLCV_RANGE, DESK_OHLCV_INTERVAL);
+    if (fine.source !== source || fine.bars.length === 0) return null;
+    const first = fine.bars[0].time * 1000;
+    const out: SettleBar[] = [];
+    if (since < first && now - since > 4 * 86_400_000) {
+      const coarse = await fetchUsdJpyOhlcv("60d", "15m");
+      if (coarse.source !== source) return null;
+      for (const b of coarse.bars) {
+        if (b.time * 1000 + 900_000 <= first) out.push({ ...b, spanMs: 900_000 });
+      }
+    }
+    for (const b of fine.bars) {
+      if (b.time * 1000 + 60_000 > since) out.push({ ...b, spanMs: 60_000 });
+    }
+    return out;
+  } catch {
+    return null;
+  }
 }

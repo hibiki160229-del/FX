@@ -1,3 +1,4 @@
+import { denyWithoutDeskAccess } from "@/lib/server/auth";
 import { OHLCV_RATE_LIMIT } from "@/lib/analysis/loop-config";
 import {
   clientKeyFromRequest,
@@ -13,6 +14,8 @@ import { NextResponse } from "next/server";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
+  const denied = await denyWithoutDeskAccess(request);
+  if (denied) return denied;
   const key = `ohlcv:${clientKeyFromRequest(request)}`;
   const rl = takeRateLimit(key, OHLCV_RATE_LIMIT.limit, OHLCV_RATE_LIMIT.windowMs);
   if (!rl.allowed) {

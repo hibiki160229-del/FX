@@ -39,6 +39,8 @@ export type FloatingPositionRow = {
 export type FloatingPnlState = {
   mark: number;
   updatedAt: number;
+  /** Time up to which 1m bars were checked for TP/SL. */
+  barsCheckedAt?: number;
   signals: FloatingSignalRow[];
   positions: FloatingPositionRow[];
 };
@@ -122,6 +124,7 @@ function parsePayload(raw: unknown): FloatingPnlState | null {
   return {
     mark: r.mark,
     updatedAt: r.updatedAt,
+    ...(typeof r.barsCheckedAt === "number" ? { barsCheckedAt: r.barsCheckedAt } : {}),
     signals,
     positions,
   };
@@ -147,6 +150,7 @@ export async function saveFloatingPnlState(
   const next: FloatingPnlState = {
     mark: state.mark,
     updatedAt: now,
+    ...(state.barsCheckedAt != null ? { barsCheckedAt: state.barsCheckedAt } : {}),
     signals: state.signals.map((s) => ({
       ...s,
       pnl: s.pnl === 0 ? 0 : s.pnl,

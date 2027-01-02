@@ -1,4 +1,5 @@
 import { zoneAwarePnl } from "@/lib/paper/pnl";
+import type { BarHit } from "./bar-settle";
 import type { FloatingSignalRow } from "@/lib/push/floating-pnl-store";
 import type { FixedPnlSnapshot } from "@/lib/push/fixed-pnl-store";
 
@@ -29,6 +30,7 @@ export function carryForwardFloatingSignals(opts: {
   cutoffMs?: number;
   now?: number;
   softCap?: number;
+  hitFor?: (row: FloatingSignalRow) => BarHit | null;
 }): CarryFloatingResult {
   const wipeEpoch = opts.wipeEpoch ?? 0;
   const cutoffMs = opts.cutoffMs ?? 0;
@@ -49,10 +51,11 @@ export function carryForwardFloatingSignals(opts: {
     if (prev.when < wipeEpoch) continue;
     if (cutoffMs > 0 && prev.when < cutoffMs) continue;
 
+    const hit = opts.hitFor?.(prev) ?? null;
     const z = zoneAwarePnl(
       prev.side,
       prev.entryPrice,
-      opts.mark,
+      hit ? hit.price : opts.mark,
       opts.lots,
       prev.takeProfit,
       prev.stopLoss,
@@ -67,7 +70,7 @@ export function carryForwardFloatingSignals(opts: {
         kind: "signal",
         side: prev.side,
         valuedAt: z.valuedAt,
-        updatedAt: now,
+        updatedAt: hit ? hit.at : now,
         entryPrice: prev.entryPrice,
       });
       continue;

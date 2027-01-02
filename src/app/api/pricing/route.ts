@@ -1,3 +1,4 @@
+import { denyWithoutDeskAccess } from "@/lib/server/auth";
 import { PRICING_RATE_LIMIT } from "@/lib/analysis/loop-config";
 import {
   clientKeyFromRequest,
@@ -18,6 +19,8 @@ const PRICING_CACHE_FRESH_MS = 5_000;
 
 /** Snapshot live USD/JPY quote (Yahoo primary → optional OANDA). */
 export async function GET(request: Request) {
+  const denied = await denyWithoutDeskAccess(request);
+  if (denied) return denied;
   const key = `pricing:${clientKeyFromRequest(request)}`;
   const rl = takeRateLimit(
     key,

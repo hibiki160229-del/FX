@@ -42,7 +42,24 @@ type CacheEntry = { payload: OhlcvPayload; expiresAt: number };
 
 const g = globalThis as typeof globalThis & {
   __enmyakuOhlcvCache?: Map<string, CacheEntry>;
+  __enmyakuOhlcvInflight?: Map<string, Promise<OhlcvPayload>>;
 };
+
+/** Coarser bars change slowly; reuse them longer to spare providers. */
+function ttlFor(interval: string): number {
+  switch (interval) {
+    case "1m":
+    case "2m":
+      return OHLCV_CACHE_TTL_MS;
+    case "5m":
+      return 60_000;
+    default:
+      return 120_000;
+  }
+}
+
+/** Keeps Twelve Data near 50–150 credits a day, inside the free 800. */
+const TWELVE_CACHE_TTL_MS = 30 * 60_000;
 
 function cacheMap(): Map<string, CacheEntry> {
   if (!g.__enmyakuOhlcvCache) g.__enmyakuOhlcvCache = new Map();
@@ -62,6 +79,7 @@ async function fetchYahooOhlcv(
     headers: { "User-Agent": "EnmyakuFX/1.0" },
     next: { revalidate: 15 },
     cache: "no-store",
+    signal: AbortSignal.timeout(6000),
   });
   if (!res.ok) throw new Error(`yahoo ${res.status}`);
   const json = (await res.json()) as YahooChart;
@@ -109,9 +127,11 @@ async function fetchYahooOhlcv(
 async function fetchUsdJpyOhlcvUncached(
   range: string,
   interval: string,
+  preferTwelve: boolean,
 ): Promise<OhlcvPayload> {
-  // Prefer Twelve Data when keyed (longer 1m history via paging).
-  if (isTwelveDataConfigured()) {
+  // Polling every minute would spend the free 800 daily credits within
+  // hours, so only slow callers (analysis) ask Twelve Data first.
+  if (preferTwelve && isTwelveDataConfigured()) {
     try {
       const td = await fetchTwelveDataOhlcv(range, interval);
       if (td) return td;
@@ -123,6 +143,14 @@ async function fetchUsdJpyOhlcvUncached(
   try {
     return await fetchYahooOhlcv(range, interval);
   } catch {
+    if (!preferTwelve && isTwelveDataConfigured()) {
+      try {
+        const td = await fetchTwelveDataOhlcv(range, interval);
+        if (td) return td;
+      } catch {
+        // fall through
+      }
+    }
     // Prefer OANDA practice candles when Yahoo fails and secrets are set.
     if (isOandaConfigured()) {
       try {
@@ -142,19 +170,43 @@ async function fetchUsdJpyOhlcvUncached(
   }
 }
 
+async function cachedFetch(
+  key: string,
+  ttl: number,
+  load: () => Promise<OhlcvPayload>,
+): Promise<OhlcvPayload> {
+  const map = cacheMap();
+  const hit = map.get(key);
+  if (hit && hit.expiresAt > Date.now()) return hit.payload;
+  const inflight = (g.__enmyakuOhlcvInflight ??= new Map());
+  const running = inflight.get(key);
+  if (running) return running;
+  const job = load()
+    .then((payload) => {
+      const keep = payload.source === "sample" ? OHLCV_CACHE_TTL_MS : ttl;
+      map.set(key, { payload, expiresAt: Date.now() + keep });
+      return payload;
+    })
+    .finally(() => inflight.delete(key));
+  inflight.set(key, job);
+  return job;
+}
+
 export async function fetchUsdJpyOhlcv(
   range = "1mo",
   interval = "1h",
 ): Promise<OhlcvPayload> {
-  const key = cacheKey(range, interval);
-  const map = cacheMap();
-  const hit = map.get(key);
-  const now = Date.now();
-  if (hit && hit.expiresAt > now) {
-    return hit.payload;
-  }
+  return cachedFetch(cacheKey(range, interval), ttlFor(interval), () =>
+    fetchUsdJpyOhlcvUncached(range, interval, false),
+  );
+}
 
-  const payload = await fetchUsdJpyOhlcvUncached(range, interval);
-  map.set(key, { payload, expiresAt: now + OHLCV_CACHE_TTL_MS });
-  return payload;
+/** Long history for the analysis loop: Twelve Data first, cached 30 minutes. */
+export async function fetchAnalysisOhlcv(
+  range: string,
+  interval: string,
+): Promise<OhlcvPayload> {
+  return cachedFetch(`analysis|${cacheKey(range, interval)}`, TWELVE_CACHE_TTL_MS, () =>
+    fetchUsdJpyOhlcvUncached(range, interval, true),
+  );
 }

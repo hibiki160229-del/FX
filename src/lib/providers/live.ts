@@ -8,7 +8,11 @@ import { fetchYahooLiveQuote } from "./yahoo";
 
 const g = globalThis as typeof globalThis & {
   __enmyakuLiveQuote?: LiveQuote | null;
+  __enmyakuQuoteFetchedAt?: number;
+  __enmyakuQuoteInflight?: Promise<LiveQuote | null> | null;
 };
+
+const QUOTE_REUSE_MS = 3_000;
 
 export function cacheLiveQuote(quote: LiveQuote | null) {
   g.__enmyakuLiveQuote = quote;
@@ -25,11 +29,25 @@ export function getCachedLiveQuote(): LiveQuote | null {
  * Returns null only if every available path fails.
  */
 export async function resolveLiveQuote(): Promise<LiveQuote | null> {
+  const cached = getCachedLiveQuote();
+  if (cached && Date.now() - (g.__enmyakuQuoteFetchedAt ?? 0) < QUOTE_REUSE_MS) return cached;
+  g.__enmyakuQuoteInflight ??= fetchLiveQuote().finally(() => {
+    g.__enmyakuQuoteInflight = null;
+  });
+  return g.__enmyakuQuoteInflight;
+}
+
+function storeFetched(quote: LiveQuote): LiveQuote {
+  cacheLiveQuote(quote);
+  g.__enmyakuQuoteFetchedAt = Date.now();
+  return quote;
+}
+
+async function fetchLiveQuote(): Promise<LiveQuote | null> {
   try {
     const yahoo = await fetchYahooLiveQuote();
     if (yahoo) {
-      cacheLiveQuote(yahoo);
-      return yahoo;
+      return storeFetched(yahoo);
     }
   } catch {
     // fall through to optional OANDA
@@ -40,8 +58,7 @@ export async function resolveLiveQuote(): Promise<LiveQuote | null> {
   try {
     const quote = await fetchOandaPricingQuote();
     if (quote) {
-      cacheLiveQuote(quote);
-      return quote;
+      return storeFetched(quote);
     }
   } catch {
     // fall through to candles
@@ -50,8 +67,7 @@ export async function resolveLiveQuote(): Promise<LiveQuote | null> {
   try {
     const quote = await fetchOandaCandleQuote("S5");
     if (quote) {
-      cacheLiveQuote(quote);
-      return quote;
+      return storeFetched(quote);
     }
   } catch {
     // give up

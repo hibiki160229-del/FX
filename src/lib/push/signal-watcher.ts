@@ -25,7 +25,8 @@ import {
   intervalBarSeconds,
 } from "@/lib/realtime/apply-live-mark";
 import {
-  collectMultiTfHints,
+  evaluateMultiTfSignals,
+  fetchSignalWatchBars,
   getRuleSetForInterval,
   type MultiTfBars,
 } from "@/lib/signals";
@@ -286,7 +287,8 @@ async function tickDesk1mFire(): Promise<Desk1mFireResult> {
     DESK_OHLCV_RANGE,
     DESK_OHLCV_INTERVAL,
   );
-  if (payload.bars.length < 40) return empty();
+  // Never announce signals computed from generated sample prices.
+  if (payload.bars.length < 40 || payload.source === "sample") return empty();
 
   const quote = await resolveLiveQuote();
   const ruleSet = await desk1mRuleSet();
@@ -319,7 +321,34 @@ async function tickDesk1mFire(): Promise<Desk1mFireResult> {
  * Dense closed-app path: desk 1m fire (EntryAlerts parity) + MTM / TP-SL.
  * Keepalive densify calls this every ~30s; full multi-TF remains on tickSignalWatch.
  */
-export async function tickFloatingPnl(): Promise<SignalTickResult> {
+const q = globalThis as typeof globalThis & {
+  __enmyakuTickQueue?: Promise<unknown>;
+  __enmyakuTickPending?: Set<string>;
+};
+
+/** Runs ticks one at a time in this process so timers and cron never overlap. */
+function serial<T>(run: () => Promise<T>): Promise<T> {
+  const next = (q.__enmyakuTickQueue ?? Promise.resolve()).then(run, run);
+  q.__enmyakuTickQueue = next.catch(() => {});
+  return next;
+}
+
+function timerTick(name: string, run: () => Promise<unknown>) {
+  const pending = (q.__enmyakuTickPending ??= new Set());
+  if (pending.has(name)) return;
+  pending.add(name);
+  void run().catch(() => {}).finally(() => pending.delete(name));
+}
+
+export function tickFloatingPnl(): Promise<SignalTickResult> {
+  return serial(runFloatingPnl);
+}
+
+export function tickSignalWatch(): Promise<SignalTickResult> {
+  return serial(runSignalWatch);
+}
+
+async function runFloatingPnl(): Promise<SignalTickResult> {
   const fire = await tickDesk1mFire();
   const managed = await tickPaperManagement();
   const freezePushed = await pushSignalFreezes(managed.signalFrozen);
@@ -347,8 +376,10 @@ export async function tickFloatingPnl(): Promise<SignalTickResult> {
   return result;
 }
 
-export async function tickSignalWatch(): Promise<SignalTickResult> {
-  const { series, hints } = await collectMultiTfHints();
+async function runSignalWatch(): Promise<SignalTickResult> {
+  const all = await fetchSignalWatchBars();
+  const series = all.filter((s) => s.source !== "sample");
+  const hints = evaluateMultiTfSignals(series);
   const hintsSeen = hints.length;
   const byInterval = new Map<string, typeof hints>();
   for (const h of hints) {
@@ -421,18 +452,18 @@ export function startSignalWatcher() {
 
   // First tick shortly after boot (avoid competing with analysis cold start)
   setTimeout(() => {
-    void tickSignalWatch().catch(() => {});
+    timerTick("full", tickSignalWatch);
   }, 8_000);
 
   s.timer = setInterval(() => {
-    void tickSignalWatch().catch(() => {});
+    timerTick("full", tickSignalWatch);
   }, SIGNAL_WATCH_MS);
 
   // Dense 1m fire + MTM so closed-app notices match open-desk poll cadence.
   setTimeout(() => {
-    void tickFloatingPnl().catch(() => {});
+    timerTick("light", tickFloatingPnl);
   }, 12_000);
   s.mtmTimer = setInterval(() => {
-    void tickFloatingPnl().catch(() => {});
+    timerTick("light", tickFloatingPnl);
   }, FLOATING_PNL_WATCH_MS);
 }

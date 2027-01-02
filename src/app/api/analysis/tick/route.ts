@@ -1,3 +1,4 @@
+import { denyWithoutDeskAccess } from "@/lib/server/auth";
 import {
   ANALYSIS_INTERVAL_MS,
   TICK_RATE_LIMIT,
@@ -70,7 +71,9 @@ export async function POST(req: Request) {
   });
 }
 
-export async function GET() {
+export async function GET(req: Request) {
+  const denied = await denyWithoutDeskAccess(req);
+  if (denied) return denied;
   return NextResponse.json({
     ok: true,
     endpoint: "/api/analysis/tick",

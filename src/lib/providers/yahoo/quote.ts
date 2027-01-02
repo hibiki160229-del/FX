@@ -39,6 +39,7 @@ export async function fetchYahooLiveQuote(): Promise<LiveQuote | null> {
   const res = await fetch(url, {
     headers: { "User-Agent": "EnmyakuFX/1.0" },
     cache: "no-store",
+    signal: AbortSignal.timeout(5000),
   });
   if (!res.ok) throw new Error(`yahoo quote ${res.status}`);
 

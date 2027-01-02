@@ -3321,3 +3321,49 @@ button.pnl__fixed-calendar-cell:focus-visible {
     animation: none;
   }
 }
+
+.desk-login {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+}
+
+.desk-session {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.5rem;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 1.25rem;
+  font-size: 0.9rem;
+}
+
+.desk-session details {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.desk-session summary {
+  cursor: pointer;
+  padding: 0.5rem 0;
+}
+
+.desk-session__actions,
+.desk-session__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.desk-session__rows {
+  display: grid;
+  gap: 0.6rem;
+  justify-items: start;
+}
+
+.desk-session__row code {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}

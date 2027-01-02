@@ -1,3 +1,4 @@
+import { denyWithoutDeskAccess } from "@/lib/server/auth";
 import {
   cacheLiveQuote,
   consumeOandaPricingStream,
@@ -13,7 +14,7 @@ import { beginSseConnection, endSseConnection } from "@/lib/server/sse-limit";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 /** Phone + PC + brief reconnect overlap; still blocks connection storms. */
-const MAX_SSE_CONNECTIONS_PER_IP = 8;
+const MAX_SSE_CONNECTIONS_PER_IP = 12;
 /** Longer than the old 2m cut — short caps forced EventSource reconnect storms. */
 const MAX_SSE_DURATION_MS = 15 * 60_000;
 /** Prefer in-process quote when younger than this (skip duplicate Yahoo hits). */
@@ -30,6 +31,8 @@ function sseEncode(event: string, data: unknown): Uint8Array {
  * Optional: OANDA practice stream when secrets are set, then REST/S5, then Yahoo.
  */
 export async function GET(request: Request) {
+  const denied = await denyWithoutDeskAccess(request);
+  if (denied) return denied;
   const conn = beginSseConnection(request, MAX_SSE_CONNECTIONS_PER_IP);
   if (!conn.ok) {
     return new Response(

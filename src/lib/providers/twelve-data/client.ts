@@ -171,7 +171,14 @@ function parseBar(v: TwelveValue): OhlcvBar | null {
 const g = globalThis as typeof globalThis & {
   __enmyakuTwelveCreditAt?: number[];
   __enmyakuTwelveAuthFailed?: boolean;
+  __enmyakuTwelveBlockedUntil?: number;
+  __enmyakuTwelveCounter?: (key: string) => Promise<number>;
 };
+
+/** Installed at server start; this module is also reachable from client bundles. */
+export function setTwelveCreditCounter(counter: (key: string) => Promise<number>) {
+  g.__enmyakuTwelveCounter = counter;
+}
 
 function creditTimestamps(): number[] {
   if (!g.__enmyakuTwelveCreditAt) g.__enmyakuTwelveCreditAt = [];
@@ -218,6 +225,14 @@ async function fetchWindow(
   startMs: number,
   endMs: number,
 ): Promise<OhlcvBar[]> {
+  // Hard daily cap shared across restarts, with headroom under the free 800.
+  const day = new Date().toISOString().slice(0, 10);
+  const used = g.__enmyakuTwelveCounter
+    ? await g.__enmyakuTwelveCounter(`twelve:${day}`)
+    : 1;
+  if (used > TWELVE_DATA_FREE_CREDITS_PER_DAY - 100) {
+    throw new Error("twelve_data daily budget");
+  }
   await awaitCreditSlot();
   const url = new URL(`${TWELVE_DATA_API_HOST}/time_series`);
   url.searchParams.set("symbol", TWELVE_DATA_SYMBOL);
@@ -233,11 +248,13 @@ async function fetchWindow(
   const res = await fetch(url.toString(), {
     headers: { "User-Agent": "EnmyakuFX/1.0" },
     cache: "no-store",
+    signal: AbortSignal.timeout(8000),
   });
   const json = (await res.json()) as TwelveTimeSeriesResponse;
   if (!res.ok || json.status === "error" || json.code) {
     const code = Number(json.code ?? res.status);
     if (code === 401 || code === 403) markAuthFailed();
+    if (code === 429) g.__enmyakuTwelveBlockedUntil = Date.now() + 15 * 60_000;
     // Never log URL/apikey; status code only.
     throw new Error(`twelve_data ${code}`);
   }
@@ -269,6 +286,7 @@ export async function fetchTwelveDataOhlcv(
   if (!apiKey) return null;
   // Skip further calls after 401/403 until process restart / new key.
   if (isAuthFailed()) return null;
+  if ((g.__enmyakuTwelveBlockedUntil ?? 0) > Date.now()) return null;
 
   const twelveInterval = yahooIntervalToTwelve(interval);
   if (!twelveInterval) return null;

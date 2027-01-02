@@ -1,4 +1,4 @@
-import { fetchUsdJpyOhlcv } from "@/lib/data/fetch-ohlcv";
+import { fetchAnalysisOhlcv } from "@/lib/data/fetch-ohlcv";
 import {
   getRuleSetForInterval,
   type RuleDefinition,
@@ -88,7 +88,7 @@ export async function runAutoAnalysis(
   const includeWeb = opts.includeWeb ?? true;
   const includeYoutube = opts.includeYoutube ?? true;
 
-  const ohlcv = await fetchUsdJpyOhlcv(range, interval);
+  const ohlcv = await fetchAnalysisOhlcv(range, interval);
 
   let web = {
     candidates: [] as RuleCandidate[],
