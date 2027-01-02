@@ -43,7 +43,7 @@ async function main() {
     for (const m of ["GET", "POST", "PUT", "DELETE", "PATCH"]) {
       if (!mod[m]) continue;
       const bearer = route === "cron/tick" ? "smoke-admin" : token;
-      for (const h of [{}, { authorization: `Bearer ${bearer}` }, { "x-enmyaku-admin-token": route === "cron/tick" ? "smoke-admin" : token }]) {
+      for (const h of [{}, { authorization: `Bearer ${bearer}` }, { "x-enmyaku-admin-token": route === "cron/tick" ? "smoke-admin" : token }, { authorization: "Bearer smoke-admin" }, { "x-enmyaku-admin-token": "smoke-admin" }]) {
         const res = await mod[m](req(`/api/${route}`, m, m === "GET" ? undefined : {}, h as Record<string, string>), {
           params: Promise.resolve({ id: "x" }),
         });
@@ -53,6 +53,10 @@ async function main() {
     }
   }
   assert.equal((await tick.GET(req("/api/cron/tick"))).status, 401);
+  for (const gone of ["analyze", "analysis/tick", "signals/tick"]) {
+    assert.ok(!files.some((f) => path.dirname(f) === gone), gone);
+  }
+  assert.equal("DELETE" in (await import("../src/app/api/pnl/fixed/route")), false);
 
   // Sessions.
   const ok = await unlock(req("/api/desk/unlock", "POST", { password: "smoke-desk-password" }));

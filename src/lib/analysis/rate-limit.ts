@@ -1,3 +1,5 @@
+import { visitorAddress } from "@/lib/server/visitor";
+
 /**
  * In-process sliding-window rate limiter (per key).
  * Soft defense against resource exhaustion on analyze/ohlcv.
@@ -42,17 +44,6 @@ export function takeRateLimit(
   };
 }
 
-function clientIpFromRequest(req: Request): string {
-  const xf = req.headers.get("x-forwarded-for");
-  if (xf) {
-    const first = xf.split(",")[0]?.trim();
-    if (first) return first;
-  }
-  const real = req.headers.get("x-real-ip");
-  if (real) return real.trim();
-  return "anon";
-}
-
 export function clientKeyFromRequest(req: Request): string {
-  return clientIpFromRequest(req);
+  return visitorAddress(req);
 }

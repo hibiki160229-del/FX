@@ -78,13 +78,10 @@ OANDA JP の **REST** は Gold＋プロ＋NY残高¥25万が必要です。Gold 
 | `GET /api/ohlcv` | キャッシュ付き OHLCV |
 | `instrumentation.ts` → `startAnalysisScheduler()` | 常時分析 |
 | `GET /api/analysis/status` | 最終実行・次回予定 |
-| `POST /api/analysis/tick` | 期限到来時実行（keepalive） |
-| `POST /api/analyze` | 手動再実行 |
 | `GET /api/push/vapid` | Web Push 公開鍵 |
 | `POST /api/push/subscribe` | 購読登録 |
 | `POST /api/push/unsubscribe` | 購読解除 |
 | `GET /api/signals/recent` | サーバー監視のお知らせ + 固定/浮動仮損益 |
-| `POST /api/signals/tick` | シグナル監視 keepalive（`mtmOnly` で浮動/固定 PnL のみ） |
 | `GET`/`PUT /api/paper` | レガシー耐久ペーパー口座（UI 非表示・新規自動発注なし） |
 | `GET /api/broker/status` | 有効口座＋MT5ブリッジ状態（読み取り・`ordersEnabled: false`） |
 | `GET`/`PUT /api/broker/mode` | 耐久な口座モード切替（自動売買はオンにしない） |
@@ -122,7 +119,7 @@ npm run dev
 
 GitHub Actions の keepalive は廃止しました。アプリを Public にし、`DESK_PASSWORD` で保護したうえで、cron-job.org などの外部 cron から `GET /api/cron/tick` を1分ごとに呼びます。
 
-- デスクは `DESK_PASSWORD` でログインしたセッションだけが開けます。API キーや管理トークンでは開けません。
+- デスクは `DESK_PASSWORD` でログインしたセッションだけが開けます。API キーやトークンでは開けません。外部から呼べるのは下記の tick 専用キーによる `GET /api/cron/tick` だけです（MT5 ブリッジ用 API を除く）。
 - ログイン試行は接続元ごとに15分で8回までです。多数の接続元から試行が集中したときは、新しいブラウザでのログインに数秒の計算が加わります。
 - 認証は `x-enmyaku-tick-token: <tick専用キー>`（`Authorization: Bearer` も可）。キーはサーバーが生成し、ログイン後のデスク「自動更新」で確認・再発行できます。このキーで他の API は使えません。
 - 毎回、全時間足と直前に確定した足を確認して決済します。分析は5分ごとです。
