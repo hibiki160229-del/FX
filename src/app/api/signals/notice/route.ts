@@ -1,3 +1,4 @@
+import { hasDistinctLevels } from "@/lib/alerts/entry";
 import type { EntryAlert } from "@/lib/alerts";
 import {
   clientKeyFromRequest,
@@ -176,7 +177,7 @@ export async function POST(req: Request) {
       const parsed = body.alerts
         .slice(0, 40)
         .map(parseSyncNotice)
-        .filter((n): n is SyncNotice => n != null);
+        .filter((n): n is SyncNotice => n != null && hasDistinctLevels(n));
       if (parsed.length === 0) {
         return NextResponse.json({ error: "invalid_alerts" }, { status: 400 });
       }
@@ -202,7 +203,7 @@ export async function POST(req: Request) {
     }
 
     const alert = parseAlert(body.alert);
-    if (!alert) {
+    if (!alert || !hasDistinctLevels(alert)) {
       return NextResponse.json({ error: "invalid_alert" }, { status: 400 });
     }
 

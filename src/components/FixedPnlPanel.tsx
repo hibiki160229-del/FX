@@ -24,11 +24,6 @@ import {
   type FixedPnlDailyTotal,
   type FixedPnlOverviewRow,
 } from "@/lib/pnl/fixed-overview";
-import {
-  loadFixedPnlLocal,
-  mergeFixedPnlRows,
-  saveFixedPnlLocal,
-} from "@/lib/pnl/fixed-storage";
 import { useEffect, useId, useMemo, useRef, useState, type Ref } from "react";
 
 const WEEKDAY_LABELS = ["日", "月", "火", "水", "木", "金", "土"] as const;
@@ -314,25 +309,7 @@ export function FixedPnlPanel({
   wipeEpoch = 0,
 }: Props) {
   const markOk = isUsableMark(mark);
-  const lastPublish = useRef("");
-  const lastPublishAt = useRef(0);
-  /** First client-seen freeze time per key — settle day until sticky updatedAt arrives. */
-  const liveFreezeAt = useRef<Map<string, number>>(new Map());
-  const pendingPayload = useRef<
-    {
-      key: string;
-      title: string;
-      when: number;
-      zone: "tp" | "sl";
-      pnl: number;
-      kind: "signal";
-      side: "long" | "short";
-      valuedAt: number;
-      updatedAt: number;
-      entryPrice: number;
-    }[] | null
-  >(null);
-  const pendingTimer = useRef<number | null>(null);
+  const lastNudge = useRef("");
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyPanelId = useId();
   const calendarId = useId();
@@ -363,9 +340,6 @@ export function FixedPnlPanel({
       );
       if (!z.frozen || (z.zone !== "tp" && z.zone !== "sl")) continue;
       const key = `sig:${n.id}`;
-      if (!liveFreezeAt.current.has(key)) {
-        liveFreezeAt.current.set(key, Date.now());
-      }
       items.push({
         key,
         title: n.title,
@@ -382,62 +356,18 @@ export function FixedPnlPanel({
     return items;
   }, [notices, mark, markOk, fromMs]);
 
-  // Publish live freezes so the other device (phone) can show 額.
-  // Throttle to ≤1 POST / 5s — mark ticks would otherwise POST every poll.
+  // The server alone settles. A touch seen here only asks it to check now;
+  // the row appears on the next sync.
   useEffect(() => {
-    if (liveItems.length === 0) return;
-    const payload = liveItems.map((i) => ({
-      key: i.key,
-      title: i.title,
-      when: i.when,
-      zone: i.zone as "tp" | "sl",
-      pnl: i.pnl,
-      kind: i.kind,
-      side: i.side,
-      valuedAt: i.valuedAt,
-      updatedAt: liveFreezeAt.current.get(i.key) ?? Date.now(),
-      entryPrice: i.entryPrice,
-    }));
-    const sig = JSON.stringify(payload);
-    if (sig === lastPublish.current) return;
-
-    const flush = () => {
-      const items = pendingPayload.current;
-      pendingPayload.current = null;
-      pendingTimer.current = null;
-      if (!items) return;
-      const nextSig = JSON.stringify(items);
-      if (nextSig === lastPublish.current) return;
-      lastPublish.current = nextSig;
-      lastPublishAt.current = Date.now();
-      // Mirror to device cache so a later Postgres wipe can catch-up restore.
-      saveFixedPnlLocal(mergeFixedPnlRows(loadFixedPnlLocal(), items));
-      void fetchApiJson("/api/pnl/fixed", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items }),
-      });
-    };
-
-    pendingPayload.current = payload;
-    const elapsed = Date.now() - lastPublishAt.current;
-    if (elapsed >= 5_000) {
-      if (pendingTimer.current) {
-        window.clearTimeout(pendingTimer.current);
-        pendingTimer.current = null;
-      }
-      flush();
-      return;
-    }
-    if (pendingTimer.current) return;
-    pendingTimer.current = window.setTimeout(flush, 5_000 - elapsed);
-  }, [liveItems]);
-
-  useEffect(() => {
-    return () => {
-      if (pendingTimer.current) window.clearTimeout(pendingTimer.current);
-    };
-  }, []);
+    const known = new Set(remoteFixed.map((r) => r.key));
+    const sig = liveItems
+      .filter((i) => !known.has(i.key))
+      .map((i) => i.key)
+      .join(",");
+    if (!sig || sig === lastNudge.current) return;
+    lastNudge.current = sig;
+    void fetchApiJson("/api/pnl/fixed", { method: "POST" });
+  }, [liveItems, remoteFixed]);
 
   const noticeByKey = useMemo(() => {
     const map = new Map<string, SignalNotice>();
@@ -491,20 +421,6 @@ export function FixedPnlPanel({
         ...detailFor(r.key, r.side, r.entryPrice, r.valuedAt),
       });
     }
-    for (const i of liveItems) {
-      if (map.has(i.key)) continue;
-      const settledAt = liveFreezeAt.current.get(i.key);
-      map.set(i.key, {
-        key: i.key,
-        title: i.title,
-        when: i.when,
-        zone: i.zone as "tp" | "sl",
-        pnl: i.pnl,
-        kind: "signal",
-        ...(settledAt != null ? { settledAt } : {}),
-        ...detailFor(i.key, i.side, i.entryPrice, i.valuedAt),
-      });
-    }
     const merged = summarizeFixedPnl([...map.values()], { fromMs });
     if (
       process.env.NODE_ENV !== "production" &&
@@ -513,7 +429,7 @@ export function FixedPnlPanel({
       console.warn("fixedOverview invariant broken", merged);
     }
     return merged;
-  }, [liveItems, remoteFixed, fromMs, noticeByKey]);
+  }, [remoteFixed, fromMs, noticeByKey]);
 
   const dailyTotals = useMemo(
     () => groupFixedPnlByTokyoDay(fixedOverview.items),

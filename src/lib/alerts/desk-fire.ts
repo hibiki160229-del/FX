@@ -4,6 +4,7 @@ import type { LiveQuote } from "@/lib/providers/types";
 import {
   barsForLiveEval,
   intervalBarSeconds,
+  stripNonBucketTrailing,
 } from "@/lib/realtime/apply-live-mark";
 import { DESK_OHLCV_INTERVAL } from "@/lib/realtime/config";
 import type { OhlcvBar, SignalHint } from "@/lib/types";
@@ -76,4 +77,34 @@ export function evaluateDeskEntryFire(opts: {
     tipFlat,
     usedClosedBarConfirm: alerts.length > 0 && tipOnly.length === 0,
   };
+}
+
+/**
+ * Signals on the bar that just closed. A once-a-minute cron fires as the new
+ * bar opens, when that bar is nearly empty. Entry stays at the live mark.
+ */
+export function evaluateClosedBarFire(opts: {
+  bars: OhlcvBar[];
+  quote: LiveQuote | null | undefined;
+  interval: string;
+  ruleSet?: SignalRuleSet;
+  ruleBtLookup?: ReadonlyMap<RuleId, RuleBtSnapshot>;
+  now?: number;
+}): { hints: SignalHint[]; alerts: EntryAlert[] } {
+  const none = { hints: [], alerts: [] };
+  const now = opts.now ?? Date.now();
+  const barSec = intervalBarSeconds(opts.interval);
+  const all = stripNonBucketTrailing(opts.bars, barSec);
+  let end = all.length;
+  while (end > 0 && (all[end - 1].time + barSec) * 1000 > now) end -= 1;
+  if (end < 40) return none;
+  const closed = all.slice(0, end);
+  const last = closed[closed.length - 1];
+  // Only right after the close, so stale bars never fire.
+  if (now - (last.time + barSec) * 1000 > 90_000) return none;
+  const ruleSet = opts.ruleSet ?? getRuleSetForInterval(opts.interval);
+  const hints = evaluateSignals(closed, ruleSet, { interval: opts.interval });
+  const mark = opts.quote && opts.quote.mid > 0 ? opts.quote.mid : last.close;
+  const alerts = buildEntryAlerts(hints, closed, mark, { ruleBtLookup: opts.ruleBtLookup });
+  return { hints, alerts };
 }

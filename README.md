@@ -118,45 +118,16 @@ npm run dev
 
 ブラウザで http://localhost:3000 を開く。
 
-## 休止防止（無料・GitHub Actions）
+## 休止防止（無料の外部 cron）
 
-Cursor アプリはアイドルで休止しうるため、GitHub Actions（`.github/workflows/keepalive.yml`）が **5分ごと（分オフセット付き cron）**に起こし、各 wake の中で最大約55分ブリッジします。最初のフル tick が HTTP 502/503/504、または応答なしのときは、コールド起動として数回やり直します。ブリッジが成功すると、同じ workflow が次の約55分ブリッジを `main` で起動します。GitHub の schedule が遅れても、閉じたままのお知らせ・決済・仮損益を続けます。手動の Run workflow は不要です。
+GitHub Actions の keepalive は廃止しました。アプリを Public にし、`DESK_PASSWORD` で保護したうえで、cron-job.org などの外部 cron から `GET /api/cron/tick` を1分ごとに呼びます。
 
-- `POST /api/signals/tick` — シグナル監視＋固定/浮動仮損益＋プッシュ（約5分ごとに再実行）
-- `POST /api/analysis/tick` — 常時分析の keepalive
-- `POST /api/signals/tick` `{ "mtmOnly": true }` × 約30秒間隔 — 休止ブリッジ中のシグナル仮損益／TP・SL
-
-**GitHub の硬制限:** `schedule` の最短は5分だが best-effort。負荷時（特に毎時ちょうど）は遅延し、キューされた実行は **落とされる**ことがある。このリポでは素の `*/5` が実測で中央値約60分ギャップだったため、cron を `:00` からずらし、wake 内 densify でギャップを埋める。成功したブリッジのあと、次の約55分ブリッジを自分で起動する。実行中のブリッジはキャンセルせず、次の wake は終わるまで待つ。
-
-**重要:** keepalive が 401 `sign_in_required` のまま失敗していると、PCを閉じたあとのお知らせ／固定仮損益は止まります（履歴もサーバー側で増えません）。
-
-公式ドキュメント（[Apps](https://cursor.com/docs/cloud-agent/apps)）では、Private アプリへのスクリプトアクセスは **次のヘッダだけ**です（`Authorization: Bearer` は `api.cursor.com` 用で、`*.apps.grok.bot` では使いません）:
-
-```bash
-# Private gate (platform) + dedicated app admin/keepalive (never reuse CURSOR_API_KEY as admin)
-curl -H "x-cursor-app-token: $CURSOR_API_KEY" \
-  -H "x-enmyaku-admin-token: $ENMYAKU_KEEPALIVE_TOKEN" \
-  https://enmyaku.apps.grok.bot/api/signals/tick
-```
-
-Privileged tick routes (`/api/analyze`, `/api/analysis/tick`, `/api/signals/tick`, `DELETE /api/pnl/fixed`) **always** require a dedicated `ENMYAKU_ADMIN_TOKEN` / `ENMYAKU_KEEPALIVE_TOKEN` / `ANALYSIS_ADMIN_TOKEN` on the request (`x-enmyaku-admin-token`). Cursor identity alone is not enough. They fail closed when no dedicated secret is configured or the header is missing/wrong. `CURSOR_API_KEY` opens the private-app gate only (`x-cursor-app-token`) — it is not accepted as the app admin secret.
-
-Desk read/write routes (notices, PnL, rules, paper, broker mode/status, push subscribe) require one of: that same dedicated admin/keepalive token, a verified Cursor identity (signed-in owner UI on private/team), or an httpOnly desk session cookie after `POST /api/desk/unlock`. The unlock route checks `DESK_PASSWORD` (App Secret) on the server only. Unauthenticated strangers cannot read or change shared trading state, cannot send push alerts, and cannot trigger OANDA status probes. MT5 bridge routes keep `MT5_BRIDGE_TOKEN` and do not use the browser password.
-
-### セットアップ（推奨・キー不要）
-
-1. Apps dashboard → **enmyaku** → **Access** → **Who can access** → **Public**  
-2. Bind app secret `ENMYAKU_KEEPALIVE_TOKEN` (and set the same value in GitHub Actions secrets)  
-3. GitHub Actions で `keepalive` を **Run workflow** → JSON に `"ok": true` を確認  
-
-### Private のまま API キーで起こす場合
-
-1. Dashboard → **API Keys** → **User** タブで、**アプリ所有者本人**の Personal API key を新規作成し、表示された値をそのままコピー（表のマスク値は不可）  
-2. チーム利用時: Apps dashboard のチーム管理者設定で **Allow API keys opening apps** を **ON**（オフだと正しいキーでも 401）  
-3. GitHub → FX → Settings → Secrets and variables → Actions → `CURSOR_API_KEY`（ゲート用）と、別値の `ENMYAKU_KEEPALIVE_TOKEN`（アプリ認可用）を設定（末尾改行なし）  
-4. Actions → **keepalive** → **Run workflow** → `"ok": true`  
-
-コード側の in-process `setInterval` だけでは、ホストがアイドル休止すると止まります。ブリッジが終わったあと次の schedule が数時間来ないと、閉じたままの更新は止まります。成功した keepalive が次の約55分ブリッジを起動するので、その空白をユーザー操作なしで埋めます。プラットフォーム公式の「ゲートを通らない内部 cron」はドキュメント上ありません。
+- 認証は `x-enmyaku-tick-token: <tick専用キー>`（`Authorization: Bearer` も可）。キーはサーバーが生成し、ログイン後のデスク「自動更新」で確認・再発行できます。このキーで他の API は使えません。
+- 毎回、全時間足と直前に確定した足を確認して決済します。分析は5分ごとです。
+- 重複実行は DB のロックで防ぎ、40秒以内の再実行は何もせず 200 を返します。失敗時は 503 / 504 です。
+- `?src=backup` は予備タイマー用で、直近150秒に成功があれば何もしません。
+- 決済は前回確認以降の1分足の高値・安値で判定します。同じ足で利確と損切の両方に届いた場合は損切です。決済はサーバーだけが行い、3分を超える空白のあとに足が取れないときは保留します。
+- 毎分の取得は Yahoo を使い、Twelve Data は分析用（30分キャッシュ、1日700回まで）と障害時の代替に使います。
 
 ## スコープ外（v1）
 

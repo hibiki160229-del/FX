@@ -46,6 +46,7 @@ export async function sendPushToAll(payload: PushPayload): Promise<{
         await webpush.sendNotification(sub, body, {
           TTL: 60 * 60,
           urgency: "high",
+          timeout: 5000,
         });
         sent += 1;
       } catch (err) {

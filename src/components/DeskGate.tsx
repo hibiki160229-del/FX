@@ -1,36 +1,12 @@
 "use client";
 
-import { fetchApiJson } from "@/lib/client/api-json";
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useState } from "react";
 
-type SessionPayload = {
-  unlocked?: boolean;
-  passwordConfigured?: boolean;
-};
-
-export function DeskGate({ children }: { children: React.ReactNode }) {
-  const [ready, setReady] = useState(false);
-  const [unlocked, setUnlocked] = useState(false);
-  const [passwordConfigured, setPasswordConfigured] = useState(true);
+/** Login form. The server decides whether to render the desk. */
+export function DeskGate({ passwordConfigured }: { passwordConfigured: boolean }) {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const refresh = useCallback(async () => {
-    const result = await fetchApiJson<SessionPayload>("/api/desk/session");
-    if (!result.ok) {
-      setUnlocked(false);
-      setReady(true);
-      return;
-    }
-    setUnlocked(result.data.unlocked === true);
-    setPasswordConfigured(result.data.passwordConfigured !== false);
-    setReady(true);
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -47,45 +23,23 @@ export function DeskGate({ children }: { children: React.ReactNode }) {
       const json = (await res.json().catch(() => null)) as {
         ok?: boolean;
         messageJa?: string;
-        error?: string;
       } | null;
-      if (!res.ok || json?.ok !== true) {
-        setError(
-          json?.messageJa ??
-            (json?.error === "password_not_configured"
-              ? "デスクパスワードが未設定です。App Secrets に DESK_PASSWORD を追加してください。"
-              : "パスワードが違います。"),
-        );
+      if (res.ok && json?.ok === true) {
+        window.location.reload();
         return;
       }
-      setPassword("");
-      await refresh();
+      setError(json?.messageJa ?? "解除できませんでした。しばらくしてから再試行してください。");
     } catch {
       setError("解除できませんでした。しばらくしてから再試行してください。");
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
-
-  if (!ready) {
-    return (
-      <div className="desk-gate">
-        <p className="desk-gate__status">デスクの状態を確認しています…</p>
-      </div>
-    );
-  }
-
-  if (unlocked) {
-    return <>{children}</>;
-  }
 
   return (
     <div className="desk-gate">
       <form className="desk-gate__card" onSubmit={onSubmit}>
-        <h2 className="desk-gate__title">デスクを開く</h2>
-        <p className="desk-gate__lead">
-          共有の取引状態はパスワードで保護されています。オーナーだけが解除できます。
-        </p>
+        <h1 className="desk-gate__title">マネーゲーム</h1>
+        <p className="desk-gate__lead">パスワードを入力してデスクを開きます。</p>
         {passwordConfigured ? (
           <>
             <label className="desk-gate__label" htmlFor="desk-password">
@@ -97,6 +51,7 @@ export function DeskGate({ children }: { children: React.ReactNode }) {
               type="password"
               name="password"
               autoComplete="current-password"
+              required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               disabled={busy}
@@ -107,11 +62,14 @@ export function DeskGate({ children }: { children: React.ReactNode }) {
           </>
         ) : (
           <p className="desk-gate__error">
-            デスクパスワードが未設定です。App Secrets に DESK_PASSWORD
-            を追加してください。
+            デスクパスワードが未設定です。App Secrets に DESK_PASSWORD を追加してください。
           </p>
         )}
-        {error ? <p className="desk-gate__error">{error}</p> : null}
+        {error ? (
+          <p className="desk-gate__error" role="alert">
+            {error}
+          </p>
+        ) : null}
       </form>
     </div>
   );

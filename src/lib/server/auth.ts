@@ -1,7 +1,9 @@
 import { getIdentity } from "../../../cursor/identity";
 import {
   deskSessionCookieValid,
+  isSameOriginWrite,
   readCookieHeader,
+  secretEqual,
 } from "./desk-session";
 
 export type AdminAuthResult = {
@@ -57,7 +59,7 @@ export function requireAdminToken(req: Request): AdminAuthResult {
   // Prefer dedicated app header.
   const dedicated = adminTokenFromRequest(req);
   if (dedicated) {
-    if (secrets.includes(dedicated)) {
+    if (secrets.some((s) => secretEqual(s, dedicated))) {
       return { ok: true, reason: "admin_token" };
     }
     return { ok: false, reason: "invalid_admin_token" };
@@ -66,7 +68,7 @@ export function requireAdminToken(req: Request): AdminAuthResult {
   // Legacy: x-cursor-app-token may carry the dedicated keepalive secret value
   // (not the Cursor platform API key). Only accept an exact secret match.
   const gateHeader = req.headers.get("x-cursor-app-token")?.trim() ?? "";
-  if (gateHeader && secrets.includes(gateHeader)) {
+  if (gateHeader && secrets.some((s) => secretEqual(s, gateHeader))) {
     return { ok: true, reason: "admin_token" };
   }
 
@@ -106,14 +108,18 @@ export async function requireDeskAccess(req: Request): Promise<DeskAuthResult> {
     return { ok: true, reason: "identity", via: "identity" };
   }
 
-  if (await deskSessionCookieValid(readCookieHeader(req))) {
+  let valid = false;
+  try {
+    valid = await deskSessionCookieValid(readCookieHeader(req));
+  } catch {
+    return { ok: false, reason: "session_unavailable" };
+  }
+  if (valid) {
+    if (!isSameOriginWrite(req)) return { ok: false, reason: "cross_site" };
     return { ok: true, reason: "desk_password", via: "desk_password" };
   }
 
-  return {
-    ok: false,
-    reason: identity.reason ?? admin.reason ?? "unauthorized",
-  };
+  return { ok: false, reason: "unauthorized" };
 }
 
 export function deskUnauthorizedBody(auth: DeskAuthResult): {
@@ -124,4 +130,14 @@ export function deskUnauthorizedBody(auth: DeskAuthResult): {
     error: "owner authorization required",
     ...(auth.reason ? { reason: auth.reason } : {}),
   };
+}
+
+/** Returns a 401 response for callers without desk access, else null. */
+export async function denyWithoutDeskAccess(req: Request): Promise<Response | null> {
+  const auth = await requireDeskAccess(req);
+  if (auth.ok) return null;
+  return Response.json(deskUnauthorizedBody(auth), {
+    status: 401,
+    headers: { "Cache-Control": "no-store" },
+  });
 }

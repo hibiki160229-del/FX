@@ -72,9 +72,6 @@ import {
 import type { IndicatorState, SignalHint } from "@/lib/types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-/** Matches the /api/pnl/fixed per-request batch guard. */
-const FIXED_PNL_UPLOAD_BATCH = 200;
-
 const DEFAULT_INDICATORS: IndicatorState = {
   ma: true,
   ema: false,
@@ -140,7 +137,6 @@ export function TradingDesk({ initial }: Props) {
   const [multiTfAlerts, setMultiTfAlerts] = useState<EntryAlert[]>([]);
   const inFlight = useRef(false);
   const uploadedLocalNotices = useRef(false);
-  const uploadedLocalFixed = useRef(false);
 
   useEffect(() => {
     setRuleSet(loadSignalRuleSet());
@@ -201,59 +197,6 @@ export function TradingDesk({ initial }: Props) {
       }
     };
 
-    const uploadLocalFixedOnce = async (
-      remote: FixedPnlLocalRow[],
-      local: FixedPnlLocalRow[],
-    ) => {
-      if (uploadedLocalFixed.current) return;
-      const remoteKeys = new Set(remote.map((r) => r.key));
-      const missing = local.filter((r) => !remoteKeys.has(r.key));
-      if (missing.length === 0) {
-        uploadedLocalFixed.current = true;
-        return;
-      }
-      const items = missing.map((r) => {
-        const item: Record<string, unknown> = {
-          key: r.key,
-          title: r.title,
-          when: r.when,
-          zone: r.zone,
-          pnl: r.pnl,
-          kind: r.kind,
-          side: r.side ?? "long",
-          valuedAt:
-            typeof r.valuedAt === "number" && Number.isFinite(r.valuedAt)
-              ? r.valuedAt
-              : r.when,
-        };
-        if (typeof r.entryPrice === "number") item.entryPrice = r.entryPrice;
-        // Only send a real freeze settle time. Do NOT stamp notice `when`
-        // as updatedAt — that re-bucketed past calendar days when catch-up
-        // raced keepalive (yesterday nets kept moving).
-        if (
-          typeof r.updatedAt === "number" &&
-          Number.isFinite(r.updatedAt) &&
-          r.updatedAt > 0 &&
-          r.updatedAt !== r.when
-        ) {
-          item.updatedAt = r.updatedAt;
-        }
-        return item;
-      });
-      // Server caps each POST batch; send every missing row (no history cap).
-      for (let i = 0; i < items.length; i += FIXED_PNL_UPLOAD_BATCH) {
-        const result = await fetchApiJson<{ ok?: boolean }>("/api/pnl/fixed", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            items: items.slice(i, i + FIXED_PNL_UPLOAD_BATCH),
-          }),
-        });
-        if (!result.ok) return;
-      }
-      uploadedLocalFixed.current = true;
-    };
-
     const sync = async () => {
       const localNotices = loadNotices();
       await uploadLocal(localNotices);
@@ -297,21 +240,16 @@ export function TradingDesk({ initial }: Props) {
       // Intentional admin wipe beats localStorage catch-up (clears ¥100k leftovers).
       const wiped = applyFixedPnlWipeEpoch(serverWipeEpoch);
       if (serverWipeEpoch > 0) setFixedPnlWipeEpoch(serverWipeEpoch);
-      // Reload after wipeEpoch apply so catch-up cannot resurrect mixed-scale rows.
-      const localFixed = loadFixedPnlLocal();
       if (wiped) {
-        uploadedLocalFixed.current = true;
         setRemoteFixed([]);
       } else {
         const remoteFixedRows = Array.isArray(result.data.fixedPnl)
           ? (result.data.fixedPnl as FixedPnlLocalRow[])
           : [];
-        // Server sticky freezes win on conflict; local only fills keys the
-        // server has not stored yet (accidental empty remote still keeps local).
-        const mergedFixed = mergeFixedPnlRows(remoteFixedRows, localFixed);
+        // The server is authoritative; the device copy is only a cache.
+        const mergedFixed = mergeFixedPnlRows(remoteFixedRows, []);
         saveFixedPnlLocal(mergedFixed);
         setRemoteFixed(mergedFixed as FixedPnlRemoteRow[]);
-        await uploadLocalFixedOnce(remoteFixedRows, localFixed);
       }
       if (cancelled) return;
       // Prefer this-tick server fixed keys so adopt can prune sticky freezes
