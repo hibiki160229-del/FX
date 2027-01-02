@@ -63,7 +63,10 @@ POLL_SECONDS = max(2, int(os.environ.get("POLL_SECONDS", "5") or "5"))
 HEARTBEAT_SECONDS = max(10, int(os.environ.get("HEARTBEAT_SECONDS", "30") or "30"))
 BRIDGE_VERSION = os.environ.get("BRIDGE_VERSION", "1.0.2").strip()
 ATTACH_RETRY_SLEEP = 2.0
-ATTACH_RETRY_CODES = {-6, -10001, -10003, -10005}
+# -6 is Terminal: Authorization failed. Path-only initialize still asks the
+# terminal to authorize the saved account. Retrying that call repeats the
+# failed authorization while the GUI session can stay logged in.
+ATTACH_RETRY_CODES = {-10001, -10003, -10005}
 
 # OANDA Japan ships a branded terminal. Auto-detect looks for generic
 # MetaTrader 5 and can miss the already-logged-in OANDA window.
@@ -337,6 +340,11 @@ def _error_code(err: object) -> int | None:
     return None
 
 
+def attach_authorization_failed(note: str) -> bool:
+    """True when the terminal rejected account authorization."""
+    return "Authorization failed" in note or "(-6," in note
+
+
 def _attach_running_path(mt5: Any, path: str) -> tuple[bool, str, int | None]:
     """Attach with path only. Always shutdown after a failed attempt."""
     if mt5.initialize(path):
@@ -356,12 +364,11 @@ def connect_mt5() -> tuple[bool, str]:
     except ImportError:
         return False, "MetaTrader5 package missing (Windows + pip install MetaTrader5)"
 
-    # Reuse the already-logged-in GUI session. Do not pass login/password/server.
-    # After a prior success, later runs returned (-6, 'Terminal: Authorization
-    # failed') on the OANDA path, then this function still called initialize on
-    # C:\Program Files\MetaTrader 5\terminal64.exe and bare initialize(). Those
-    # extra calls launch or wait on another terminal (IPC timeout) and can leave
-    # the OANDA session unauthorized for the next start.
+    # Attach to the running OANDA terminal. Do not pass login/password/server.
+    # initialize(path) still waits for trading-account authorization and, when
+    # password is omitted, applies the password saved in the terminal. A GUI
+    # login does not by itself make that call succeed. -6 means the terminal
+    # rejected that authorization. Do not retry -6: each retry asks again.
     running, query_ok = running_terminal_exes()
     paths = attach_terminal_paths(running, query_ok)
     if not paths:
@@ -386,10 +393,13 @@ def connect_mt5() -> tuple[bool, str]:
 
     detail = "; ".join(attempts) if attempts else "no terminal path found"
     hint = (
-        "Keep only the logged-in OANDA MT5 open. Close other MT5 terminals and "
-        "any leftover python bridge. If -6 continues, restart OANDA MT5, log in "
-        "with OTP, confirm the bottom-right connection is green, then rerun. "
-        "This bridge does not send login/password."
+        "GUI login is not enough: initialize still authorizes the saved terminal "
+        "account, and -6 means that authorization failed. Stop this bridge. "
+        "Fully exit OANDA MT5, start only "
+        r"C:\Program Files\OANDA MetaTrader 5\terminal64.exe, "
+        "log in with OTP, and confirm the Journal shows authorized on "
+        "OANDA-Japan MT5 Live before starting the bridge once. "
+        "This bridge does not send login/password and does not retry -6."
     )
     return False, f"mt5 attach failed: {detail}. {hint}"
 
@@ -489,15 +499,22 @@ def main() -> int:
     print(f"bridge start base={BASE_URL} server={MT5_SERVER} appGate=on")
     mt5_ok, mt5_note = connect_mt5()
     print(f"mt5: connected={mt5_ok} ({mt5_note})")
+    # After -6, do not call initialize again until this process is restarted.
+    mt5_auth_hold = (not mt5_ok) and attach_authorization_failed(mt5_note)
 
     last_hb = 0.0
     last_mt5_try = time.time()
     while True:
         now = time.time()
         try:
-            if not mt5_ok and now - last_mt5_try >= HEARTBEAT_SECONDS:
+            if (
+                not mt5_ok
+                and not mt5_auth_hold
+                and now - last_mt5_try >= HEARTBEAT_SECONDS
+            ):
                 mt5_ok, mt5_note = connect_mt5()
                 last_mt5_try = now
+                mt5_auth_hold = (not mt5_ok) and attach_authorization_failed(mt5_note)
                 print(f"mt5: connected={mt5_ok} ({mt5_note})")
 
             if now - last_hb >= HEARTBEAT_SECONDS:
@@ -528,8 +545,9 @@ def main() -> int:
                 time.sleep(POLL_SECONDS)
                 continue
 
-            if not mt5_ok:
+            if not mt5_ok and not mt5_auth_hold:
                 mt5_ok, mt5_note = connect_mt5()
+                mt5_auth_hold = (not mt5_ok) and attach_authorization_failed(mt5_note)
 
             for intent in intents:
                 iid = str(intent.get("id") or "")

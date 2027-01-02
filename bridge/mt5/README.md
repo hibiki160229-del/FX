@@ -14,14 +14,16 @@ OANDA JP の **MT5標準API**（東京 TY3・スタンダードプラン）へ�
 4. クラウド App Secrets に `MT5_BRIDGE_TOKEN`（長いランダム文字列）を設定し、**同じ値**をこのブリッジにも設定
 5. アプリが **Private** のままなら、オーナー本人の Cursor API キー／アプリ開放トークンを、keepalive と同じヘッダーで渡す（下の「Private ゲート」）
 
-OANDA の本番 MT5 はログインのたびに OTP が必要です。Python の `MetaTrader5` は OTP を渡せないので、**GUI でログイン済みのターミナルに接続するだけ**にします。`login` / `password` / `server` は `mt5.initialize` に渡しません。渡すと `(-7, 'Unsupported authorization mode, OTP or certificate password needed.')` になります。
+OANDA の本番 MT5 はログインのたびに OTP が必要です。Python の `MetaTrader5` は OTP を渡せないので、先に GUI でログインします。`login` / `password` / `server` は `mt5.initialize` に渡しません。渡すと `(-7, 'Unsupported authorization mode, OTP or certificate password needed.')` になります。GUI ログインのあとでも、`initialize` は端末側の口座認可を待ちます。
 
 `#119` のあとでも同じ -7 が出た理由:
 
 1. `connect_mt5` は資格情報なしの `mt5.initialize()` のあと、失敗すると login / password / server で再試行していた。`MT5_SERVER` には常に既定値があるので、この再試行は必ず走る。表示されるエラーは再試行側の -7 だけで、最初の接続エラーは消える。
 2. 引数なしの `initialize()` は汎用の MetaTrader 5 を探す。OANDA 版の既定場所は `C:\Program Files\OANDA MetaTrader 5\terminal64.exe` で、起動中のログイン済みウィンドウに付かないことがある。公式仕様では login を省略しても「最後の口座」と端末に保存されたパスワードで認可する。本番口座ではそれが OTP なしの再ログインになり、-7 になり得る。
 
-そのためブリッジは、**いま起動している OANDA の** `terminal64.exe` へ **パスだけ**渡して接続します。再ログインはしません。起動していない別ブローカーの MetaTrader 5 には `initialize` しません。`initialize(path)` は止まっている端末を起動してしまうので、一度成功したあとに `-6 Authorization failed` が出たあと、別パスや引数なしの `initialize()` を呼ぶと IPC timeout になり、次の接続も壊れます。
+そのためブリッジは、**いま起動している OANDA の** `terminal64.exe` へ **パスだけ**渡して接続します。`login` / `password` / `server` は渡しません。起動していない別ブローカーの MetaTrader 5 には `initialize` しません。
+
+パスだけ渡しても、公式の `initialize` は取引口座の認可が終わるまで戻りません。パスワードを省略すると、端末に保存されたパスワードが使われます。GUI に口座とチャートが出ていても、この認可が失敗すると `(-6, 'Terminal: Authorization failed')` になります。同じ PC で一度 `connected=True` になったあと、OANDA のパスだけを試しても -6 が続くのはこのためです。別の MT5 を閉じても、この認可失敗は残ります。-6 のときは同じ `initialize` を繰り返さないでください。繰り返すと、保存口座への認可失敗をもう一度端末に頼みます。
 
 パスの調べ方: デスクトップの MT5 アイコンを右クリック → 「ファイルの場所を開く」→ そのフォルダの `terminal64.exe`。
 
@@ -85,7 +87,7 @@ cd /d C:\Users\hibiki\FX\bridge\mt5
 start-bridge.bat
 ```
 
-成功時の先頭付近は `mt5: connected=True (ok attach login=… server=… path=…)` です。`connected=False` で `-6 Authorization failed` のときは、OANDA MT5 以外を閉じ、残っている `python bridge.py` を止め、OANDA MT5 を再起動して OTP ログインし直してから再実行してください。右下の接続が緑で、口座 `900384829` と `OANDA-Japan MT5 Live` が見えている状態にします。Python は再ログインしません。
+成功時の先頭付近は `mt5: connected=True (ok attach login=… server=… path=…)` です。`connected=False` で `-6 Authorization failed` のときは、ブリッジを止めます。OANDA MT5 を完全に終了し、タスクマネージャーに `terminal64.exe` とブリッジの `python` が残っていないことを確認します。`C:\Program Files\OANDA MetaTrader 5\terminal64.exe` だけを起動し、OTP でログインします。ジャーナルに `authorized on OANDA-Japan MT5 Live` が出て、右下の通信が動いていることを確認してから、ブリッジを一度だけ起動します。GUI に口座番号が出ているだけでは足りません。Python はパスワードを送りません。
 
 心拍がクラウドの「本口座設定 → MT5 ブリッジ」に反映されます。hard-off 中は注文を出さず、心拍と空ポーリングのみです。
 
