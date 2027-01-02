@@ -1,6 +1,5 @@
 import { PRICING_RATE_LIMIT } from "@/lib/analysis/loop-config";
 import {
-  clientKeyFromRequest,
   takeRateLimit,
 } from "@/lib/analysis/rate-limit";
 import {
@@ -15,20 +14,14 @@ import { NextResponse } from "next/server";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-type Body = {
-  bridgeVersion?: string;
-  mt5Login?: string;
-  mt5Server?: string;
-  connected?: boolean;
-  noteJa?: string;
-};
+const text = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
 /**
  * Bridge heartbeat — proves Windows/VPS agent is alive.
  * Does not place orders.
  */
 export async function POST(request: Request) {
-  const auth = requireMt5BridgeToken(request);
+  const auth = await requireMt5BridgeToken(request);
   if (!auth.ok) {
     return NextResponse.json(
       { error: "unauthorized", reason: auth.reason },
@@ -36,7 +29,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const key = `mt5-hb:${clientKeyFromRequest(request)}`;
+  const key = `mt5-hb:bridge`;
   const rl = takeRateLimit(
     key,
     PRICING_RATE_LIMIT.limit,
@@ -57,20 +50,23 @@ export async function POST(request: Request) {
     );
   }
 
-  let body: Body = {};
+  const raw = await request.text();
+  if (raw.length > 4000) return NextResponse.json({ error: "too_large" }, { status: 413 });
+  let body: Record<string, unknown> = {};
   try {
-    body = (await request.json()) as Body;
+    body = (JSON.parse(raw) as Record<string, unknown> | null) ?? {};
   } catch {
     body = {};
   }
 
-  const loginRaw = body.mt5Login?.trim() ?? "";
+  const loginRaw = text(body.mt5Login, 32);
   const state = await recordMt5Heartbeat({
-    bridgeVersion: body.bridgeVersion?.trim() || null,
+    bridgeVersion: text(body.bridgeVersion, 32) || null,
     mt5LoginMasked: loginRaw ? maskMt5Login(loginRaw) : null,
-    mt5Server: body.mt5Server?.trim() || null,
+    mt5Server: text(body.mt5Server, 80) || null,
     connected: body.connected !== false,
-    noteJa: body.noteJa?.trim() || null,
+    // Free text from older bridges carried the full account number.
+    noteJa: "",
   });
 
   return NextResponse.json({

@@ -63,7 +63,6 @@ type BrokerStatusPayload = {
         acked?: number;
         failed?: number;
       };
-      secretsHintJa?: string;
       setupHintJa?: string;
     };
   };
@@ -236,7 +235,7 @@ export function LiveBrokerSettings() {
       }
     >
       <p className="desk__panel-lead">
-        自動売買の本線は OANDA JP の MT5標準API（Python ブリッジ）です。REST
+        自動売買の本線は OANDA JP の MT5 です。REST
         は任意の予備。切替・接続準備のみ有効で、自動発注はロックされたままです。
       </p>
 
@@ -244,27 +243,27 @@ export function LiveBrokerSettings() {
         <h3 className="broker-settings__mt5-title">MT5 ブリッジ接続</h3>
         <p className="broker-settings__mt5-lead">
           {mt5?.setupHintJa ??
-            "東京サーバー MT5 スタンダード＋ Windows/VPS の Python ブリッジ。Gold 不要。"}
+            "デスク上部の「MT5接続」から接続できます。"}
         </p>
         <dl className="broker-settings__grid">
           <div>
             <dt>実行経路</dt>
-            <dd>{status?.execution?.backendJa ?? "MT5 Python ブリッジ"}</dd>
+            <dd>{status?.execution?.backendJa ?? "MT5 ブリッジ"}</dd>
           </div>
           <div>
-            <dt>ブリッジトークン</dt>
+            <dt>接続ファイル</dt>
             <dd>
               <span
                 className={`broker-settings__tone broker-settings__tone--${mt5TokenOk ? "ok" : "warn"}`}
               >
-                {mt5TokenOk ? "設定済" : "未設定"}
+                {mt5TokenOk ? "発行済" : "未発行"}
               </span>
             </dd>
           </div>
           <div>
             <dt>サーバー</dt>
             <dd className="broker-settings__mono">
-              {mt5?.state?.mt5Server || mt5?.serverLabel || "OANDA-Japan-TY3"}
+              {mt5?.state?.mt5Server || mt5?.serverLabel || "OANDA-Japan MT5 Live"}
             </dd>
           </div>
           <div>
@@ -306,40 +305,6 @@ export function LiveBrokerSettings() {
             </div>
           ) : null}
         </dl>
-        {!mt5TokenOk ? (
-          <div className="broker-settings__howto">
-            <p>
-              {mt5?.secretsHintJa ??
-                "App Secrets に MT5_BRIDGE_TOKEN を追加し、Windows/VPS の bridge/mt5/config.env に同じ値を入れてください。"}
-            </p>
-            <ol>
-              <li>OANDA マイページ → 東京サーバー MT5 FX スタンダード作成</li>
-              <li>Windows に MT5 を入れ TY3 へログイン</li>
-              <li>
-                <a
-                  href="https://cursor.com/dashboard/apps/security/secrets"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Apps → App Secrets
-                </a>
-                で <code>MT5_BRIDGE_TOKEN</code> を設定
-              </li>
-              <li>
-                リポジトリの <code>bridge/mt5</code> で{" "}
-                <code>pip install -r requirements.txt</code> →{" "}
-                <code>python bridge.py</code>
-              </li>
-              <li>心拍が「接続中」になるまで待つ（自動発注はオフのまま）</li>
-            </ol>
-          </div>
-        ) : (
-          <p className="broker-settings__ready">
-            {mt5Fresh
-              ? "ブリッジ心拍を受信しています。実自動売買は別途オンにするまで出しません。"
-              : "トークンは設定済みです。Windows/VPS で bridge.py を起動すると心拍が入ります。"}
-          </p>
-        )}
       </div>
 
       <div className="broker-settings__mode" role="group" aria-label="口座モード">

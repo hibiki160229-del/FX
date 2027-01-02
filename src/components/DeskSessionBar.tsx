@@ -1,5 +1,6 @@
 "use client";
 
+import { Mt5Connect } from "@/components/Mt5Connect";
 import { useEffect, useState } from "react";
 
 type Status = { lastOkAt: number | null; lastError: string | null };
@@ -112,6 +113,7 @@ export function DeskSessionBar({ canLogout }: { canLogout: boolean }) {
         </div>
       ) : null}
       {note ? <p role="status">{note}</p> : null}
+      <Mt5Connect />
     </div>
   );
 }

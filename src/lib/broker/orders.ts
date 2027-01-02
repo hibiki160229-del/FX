@@ -2,7 +2,7 @@
  * Broker order placement — MT5 intent enqueue path (hard-off by default).
  * While AUTO_TRADE_HARD_OFF is true, every call refuses and no intent is written.
  * When later enabled with EXECUTION_BACKEND=mt5_bridge, place_market intents
- * are queued for the Windows/VPS Python bridge (no direct broker HTTP).
+ * are queued for the Windows MT5 bridge (no direct broker HTTP).
  */
 
 import {
@@ -11,7 +11,8 @@ import {
   isDemoBrokerConfigured,
   isLiveBrokerConfigured,
 } from "./config";
-import { executionBackend, isMt5BridgeTokenConfigured } from "./mt5-config";
+import { executionBackend } from "./mt5-config";
+import { isMt5BridgeTokenConfigured } from "./mt5-token";
 import {
   enqueuePlaceMarketIntent,
   type Mt5TradeIntent,
@@ -96,13 +97,13 @@ export async function placeLiveMarketOrder(
     };
   }
 
-  if (!isMt5BridgeTokenConfigured()) {
+  if (!(await isMt5BridgeTokenConfigured())) {
     return {
       ok: false,
       refused: true,
       code: "missing_mt5_bridge_token",
       messageJa:
-        "MT5_BRIDGE_TOKEN が未設定です。App Secrets に追加してください。",
+        "MT5 接続ファイルが未発行です。デスクで発行してください。",
     };
   }
 
@@ -123,7 +124,7 @@ export async function placeLiveMarketOrder(
   };
 }
 
-/** True only when hard-off is lifted and MT5 bridge token is present. */
+/** True only when hard-off is lifted. */
 export function canPlaceLiveOrders(): boolean {
-  return isAutoTradeEnabled() && isMt5BridgeTokenConfigured();
+  return isAutoTradeEnabled();
 }
