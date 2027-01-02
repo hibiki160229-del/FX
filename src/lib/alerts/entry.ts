@@ -100,6 +100,18 @@ function chartConfirms(
   return chartConfirmsAtTip(side, bars.slice(0, -1));
 }
 
+/** False when rounding collapsed TP or SL onto the entry (flat prices). */
+export function hasDistinctLevels(a: {
+  side: EntrySide;
+  entryPrice: number;
+  takeProfit: number;
+  stopLoss: number;
+}): boolean {
+  return a.side === "long"
+    ? a.stopLoss < a.entryPrice && a.entryPrice < a.takeProfit
+    : a.takeProfit < a.entryPrice && a.entryPrice < a.stopLoss;
+}
+
 function fingerprint(
   side: EntrySide,
   at: number,
@@ -126,6 +138,8 @@ function aggregateSide(
   const signalIds = matched.map((h) => h.id);
   const at = matched.reduce((m, h) => Math.max(m, h.at), 0);
   const levels = computeRiskLevels(entryPrice, side, bars);
+  const rounded = Math.round(entryPrice * 1000) / 1000;
+  if (!hasDistinctLevels({ side, entryPrice: rounded, ...levels })) return null;
   const labelJa = side === "long" ? ("買い" as const) : ("売り" as const);
   const primary = matched[0];
 

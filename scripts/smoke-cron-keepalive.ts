@@ -89,7 +89,6 @@ async function main() {
   let calls = 0;
   const deps = {
     full: async () => { calls++; await new Promise((r) => setTimeout(r, 50)); return result; },
-    light: async () => { calls++; return result; },
     analysis: async () => {},
     deadlineMs: 1000,
   };
@@ -99,11 +98,14 @@ async function main() {
   assert.equal((await cron.runCronTick("primary", deps)).body.skipped, "recent");
   await sql(`update cron_tick_state set last_ok_ms = $1`, [Date.now() - 60_000]);
   assert.equal((await cron.runCronTick("backup", deps)).body.skipped, "recent");
-  assert.equal((await cron.runCronTick("primary", deps)).body.mode, "light");
+  assert.equal((await cron.runCronTick("primary", deps)).body.mode, "full");
   await sql(`update cron_tick_state set last_ok_ms = 0`);
-  assert.equal((await cron.runCronTick("backup", { ...deps, light: async () => { throw new Error("x"); } })).status, 503);
-  assert.equal((await cron.runCronTick("backup", { ...deps, light: async () => ({ mark: null }) as never })).status, 503);
-  const slow = await cron.runCronTick("primary", { ...deps, deadlineMs: 10, light: () => new Promise((r) => setTimeout(() => r(result), 80)) });
+  const deferred = await cron.runCronTick("primary", { ...deps, full: async () => ({ mark: 150, intervals: ["1m"], settleDeferred: true }) as never });
+  assert.equal(deferred.body.error, "settlement_deferred");
+  await sql(`update cron_tick_state set last_ok_ms = 0`);
+  assert.equal((await cron.runCronTick("backup", { ...deps, full: async () => { throw new Error("x"); } })).status, 503);
+  assert.equal((await cron.runCronTick("backup", { ...deps, full: async () => ({ mark: null }) as never })).status, 503);
+  const slow = await cron.runCronTick("primary", { ...deps, deadlineMs: 10, full: () => new Promise((r) => setTimeout(() => r(result), 80)) });
   assert.equal(slow.status, 504);
   await slow.background;
   await cron.rotateCronToken();
@@ -132,7 +134,10 @@ async function main() {
     feedUp
       ? Response.json({ chart: { result: [{ timestamp: bars.map((x) => x.time), indicators: { quote: [{ open: bars.map((x) => x.open), high: bars.map((x) => x.high), low: bars.map((x) => x.low), close: bars.map((x) => x.close) }] } }] } })
       : new Response("", { status: 500 })) as typeof fetch;
-  await manageOpenPaper(150, "yahoo");
+  // A failed fetch after a gap must not settle at the current price.
+  const held = await manageOpenPaper(148, "yahoo");
+  assert.equal(held.settleDeferred, true);
+  assert.equal((await listFixedPnlSnapshots()).length, 0);
   assert.equal((await loadFloatingPnlState())?.barsCheckedAt, t0);
   (globalThis as { __enmyakuOhlcvCache?: Map<string, unknown> }).__enmyakuOhlcvCache?.clear();
   feedUp = true;
@@ -142,6 +147,80 @@ async function main() {
   assert.equal(fixed.zone, "tp");
   assert.equal(fixed.pnl, 30_000);
   assert.equal(fixed.updatedAt, t0 + 20 * 60_000);
+
+  // A short outage still settles at the live mark.
+  const notice = (id: string, receivedAt: number) => ({ id, side: "long" as const, labelJa: "買い" as const, title: "t", entryPrice: 150, takeProfit: 151, stopLoss: 149, rewardR: 1, strength: 1, reasons: [], at: receivedAt, receivedAt });
+  const clear = () => (globalThis as { __enmyakuOhlcvCache?: Map<string, unknown> }).__enmyakuOhlcvCache?.clear();
+  await upsertServerNotices([notice("n2", Date.now() - 50_000)]);
+  await saveFloatingPnlState({ mark: 150, updatedAt: Date.now(), barsCheckedAt: Date.now() - 30_000, signals: [], positions: [] });
+  clear(); feedUp = false;
+  assert.equal((await manageOpenPaper(151.5, "yahoo")).fixedUpserted, 1);
+
+  // Browser-computed rows are ignored; the server replay decides.
+  await upsertServerNotices([notice("n3", t0)]);
+  await saveFloatingPnlState({ mark: 150, updatedAt: t0, barsCheckedAt: t0, signals: [], positions: [] });
+  clear();
+  const feed = globalThis.fetch;
+  feedUp = true;
+  globalThis.fetch = (async (u: string) =>
+    String(u).includes("range=5m")
+      ? Response.json({ chart: { result: [{ meta: { regularMarketPrice: 148.5, regularMarketTime: Math.floor(Date.now() / 1000) } }] } })
+      : feed(u)) as typeof fetch;
+  const fixedRoute = await import("../src/app/api/pnl/fixed/route");
+  const posted = await fixedRoute.POST(req("/api/pnl/fixed", "POST", { items: [
+    { key: "sig:n3", title: "t", when: t0, zone: "sl", pnl: -30000, kind: "signal", side: "long", valuedAt: 149, updatedAt: Date.now() },
+    { key: "sig:ghost", title: "t", when: t0, zone: "tp", pnl: 1, kind: "signal", side: "long", valuedAt: 151, updatedAt: Date.now() },
+  ] }, { "x-enmyaku-admin-token": "smoke-admin" }));
+  assert.equal(posted.status, 200);
+  const rows = await listFixedPnlSnapshots();
+  assert.equal(rows.find((r) => r.key === "sig:n3")?.zone, "tp");
+  assert.equal(rows.find((r) => r.key === "sig:n3")?.updatedAt, t0 + 20 * 60_000);
+  assert.equal(rows.some((r) => r.key === "sig:ghost"), false);
+
+  // Collapsed levels are rejected.
+  const { hasDistinctLevels, evaluateClosedBarFire, evaluateDeskEntryFire } = await import("../src/lib/alerts");
+  assert.equal(hasDistinctLevels({ side: "short", entryPrice: 162.55, takeProfit: 162.55, stopLoss: 162.55 }), false);
+  assert.equal(hasDistinctLevels({ side: "long", entryPrice: 150, takeProfit: 151, stopLoss: 149 }), true);
+  const noticeRoute = await import("../src/app/api/signals/notice/route");
+  const flat = { ...notice("flat", Date.now()), takeProfit: 150, stopLoss: 150, risk: 0 };
+  const rejected = await noticeRoute.POST(req("/api/signals/notice", "POST", { alert: flat }, { "x-enmyaku-admin-token": "smoke-admin" }));
+  assert.equal(rejected.status, 400);
+
+  // At the start of a minute, the just-closed bar is still evaluated.
+  const { generateMockOhlcv } = await import("../src/lib/data/mock-ohlcv");
+  const start = Math.floor(Date.now() / 60_000) * 60 - 600 * 60;
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  let px = generateMockOhlcv(1)[0].close;
+  const series = Array.from({ length: 600 }, (_, i) => {
+    const open = px;
+    px = open + (rnd() - 0.5) * 0.08 + Math.sin(i / 25) * 0.01;
+    return { time: start + i * 60, open, close: px, high: Math.max(open, px) + rnd() * 0.02, low: Math.min(open, px) - rnd() * 0.02, volume: 0 };
+  });
+  let rescued = 0;
+  for (let n = 200; n < 600; n++) {
+    const closedBars = series.slice(0, n);
+    const mid = closedBars[n - 1].close;
+    const now = (start + n * 60) * 1000 + 2000;
+    const quote = { pair: "USD/JPY" as const, bid: mid, ask: mid, mid, time: now, source: "yahoo" as const, mode: "poll" as const };
+    const closed = evaluateClosedBarFire({ bars: closedBars, quote, interval: "1m", now });
+    if (!closed.alerts.length) continue;
+    assert.equal(closed.alerts[0].at, closedBars[n - 1].time);
+    assert.equal(evaluateClosedBarFire({ bars: closedBars, quote, interval: "1m", now: now + 600_000 }).alerts.length, 0);
+    if (!evaluateDeskEntryFire({ bars: closedBars, quote, interval: "1m" }).alerts.length) rescued++;
+  }
+  assert.ok(rescued > 0, "closed-bar evaluation found no extra signals");
+
+  // The combined cron scan covers every timeframe.
+  const { tickSignalWatch } = await import("../src/lib/push/signal-watcher");
+  clear();
+  globalThis.fetch = (async (u: string) =>
+    String(u).includes("range=5m")
+      ? Response.json({ chart: { result: [{ meta: { regularMarketPrice: px, regularMarketTime: Math.floor(Date.now() / 1000) } }] } })
+      : Response.json({ chart: { result: [{ timestamp: series.map((x) => x.time), indicators: { quote: [{ open: series.map((x) => x.open), high: series.map((x) => x.high), low: series.map((x) => x.low), close: series.map((x) => x.close) }] } }] } })) as typeof fetch;
+  const scan = await tickSignalWatch();
+  assert.equal(scan.intervals.length, 5);
+  assert.equal(scan.settleDeferred, false);
 
   console.log(`smoke-cron-keepalive: ok (${checked} refused requests)`);
   process.exit(0);

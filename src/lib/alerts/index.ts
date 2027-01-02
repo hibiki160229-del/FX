@@ -1,6 +1,7 @@
-export { buildEntryAlerts, levelsForPosition } from "./entry";
+export { buildEntryAlerts, hasDistinctLevels, levelsForPosition } from "./entry";
 export type { BuildEntryAlertsOpts } from "./entry";
 export {
+  evaluateClosedBarFire,
   evaluateDeskEntryFire,
   type DeskFireResult,
 } from "./desk-fire";

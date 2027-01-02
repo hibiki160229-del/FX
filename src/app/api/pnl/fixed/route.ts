@@ -6,10 +6,8 @@ import {
   clearFixedPnlSnapshots,
   getFixedPnlWipeEpoch,
   listFixedPnlSnapshots,
-  upsertFixedPnlSnapshots,
-  type FixedPnlSnapshot,
 } from "@/lib/push/fixed-pnl-store";
-import { isPlausiblePrice, normalizeFixedPnlYen } from "@/lib/pnl/fixed-overview";
+import { settleIfStale } from "@/lib/push/signal-watcher";
 import {
   deskUnauthorizedBody,
   requireAdminToken,
@@ -22,52 +20,6 @@ export const dynamic = "force-dynamic";
 
 const LIMIT = 40;
 const WINDOW_MS = 60_000;
-/** Per-request batch guard; clients chunk larger catch-ups (no history cap). */
-const FIXED_PNL_POST_BATCH_MAX = 200;
-
-function parseRows(raw: unknown): FixedPnlSnapshot[] {
-  if (!Array.isArray(raw)) return [];
-  const out: FixedPnlSnapshot[] = [];
-  for (const item of raw.slice(0, FIXED_PNL_POST_BATCH_MAX)) {
-    if (!item || typeof item !== "object") continue;
-    const r = item as Record<string, unknown>;
-    if (typeof r.key !== "string" || r.key.length > 200) continue;
-    if (typeof r.title !== "string" || r.title.length > 240) continue;
-    if (r.zone !== "tp" && r.zone !== "sl") continue;
-    if (r.kind !== "signal" && r.kind !== "position") continue;
-    const pnl = normalizeFixedPnlYen(Number(r.pnl));
-    const when = Number(r.when);
-    const valuedAt = Number(r.valuedAt);
-    if (![when, valuedAt].every((n) => Number.isFinite(n))) continue;
-    const side =
-      r.side === "long" ||
-      r.side === "short" ||
-      r.side === "buy" ||
-      r.side === "sell"
-        ? r.side
-        : "long";
-    const clientUpdated = Number(r.updatedAt);
-    const entryPrice = Number(r.entryPrice);
-    out.push({
-      key: r.key,
-      title: r.title.slice(0, 240),
-      when,
-      zone: r.zone,
-      pnl,
-      kind: r.kind,
-      side,
-      valuedAt,
-      // Prefer client first-freeze time for settle-day calendar; else now.
-      updatedAt:
-        Number.isFinite(clientUpdated) && clientUpdated > 0
-          ? clientUpdated
-          : Date.now(),
-      ...(isPlausiblePrice(entryPrice) ? { entryPrice } : {}),
-    });
-  }
-  return out;
-}
-
 /** Phone/PC share frozen 固定仮損益 rows (yen) — localStorage alone is per-device. */
 export async function GET(req: Request) {
   const auth = await requireDeskAccess(req);
@@ -116,14 +68,14 @@ export async function POST(req: Request) {
       );
     }
 
-    const body = (await req.json()) as { items?: unknown };
-    const items = parseRows(body.items);
-    if (items.length === 0) {
-      return NextResponse.json({ error: "invalid_items" }, { status: 400 });
-    }
-    const result = await upsertFixedPnlSnapshots(items);
-    const wipeEpoch = await getFixedPnlWipeEpoch();
-    return NextResponse.json({ ok: true, wipeEpoch, ...result });
+    // Settlement is decided only by the server's bar replay. Rows sent by
+    // older open tabs are ignored; the call just prompts that replay.
+    await settleIfStale(5_000);
+    const [items, wipeEpoch] = await Promise.all([
+      listFixedPnlSnapshots(),
+      getFixedPnlWipeEpoch(),
+    ]);
+    return NextResponse.json({ ok: true, wipeEpoch, count: items.length, upserted: 0 });
   } catch {
     return NextResponse.json({ error: "bad_request" }, { status: 400 });
   }

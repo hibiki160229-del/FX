@@ -1,4 +1,5 @@
 import { loadServerPaper } from "@/lib/paper";
+import { settleIfStale } from "@/lib/push/signal-watcher";
 import {
   getFixedPnlWipeEpoch,
   listFixedPnlSnapshots,
@@ -16,6 +17,17 @@ export async function GET(req: Request) {
   const auth = await requireDeskAccess(req);
   if (!auth.ok) {
     return NextResponse.json(deskUnauthorizedBody(auth), { status: 401 });
+  }
+  // Catch up on missed settlement when opening the desk wakes the server.
+  const last = await loadFloatingPnlState();
+  const checkedAt = last ? (last.barsCheckedAt ?? last.updatedAt) : 0;
+  if (Date.now() - checkedAt > 60_000) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      settleIfStale(30_000),
+      new Promise((r) => (timer = setTimeout(r, 8_000))),
+    ]);
+    clearTimeout(timer);
   }
   const [notices, fixedPnl, paper, floatingPnl, watch, fixedPnlWipeEpoch] =
     await Promise.all([

@@ -4,7 +4,6 @@ import { startAnalysisScheduler, tickAnalysis } from "@/lib/analysis/scheduler";
 import { sql } from "@/lib/db";
 import {
   startSignalWatcher,
-  tickFloatingPnl,
   tickSignalWatch,
   type SignalTickResult,
 } from "@/lib/push/signal-watcher";
@@ -14,7 +13,6 @@ const TOKEN_KEY = "cron_tick_token";
 const LEASE_MS = 90_000;
 /** Under cron-job.org's 30 second timeout. */
 export const CRON_DEADLINE_MS = 24_000;
-const FULL_EVERY_MS = 5 * 60_000 - 10_000;
 /** Repeats inside this gap are acknowledged without doing work. */
 const MIN_GAP_MS = { primary: 40_000, backup: 150_000 } as const;
 
@@ -65,7 +63,6 @@ export type CronOutcome = {
 
 type Deps = {
   full: () => Promise<SignalTickResult>;
-  light: () => Promise<SignalTickResult>;
   analysis: () => Promise<unknown>;
   deadlineMs: number;
 };
@@ -74,10 +71,6 @@ const defaultDeps: Deps = {
   full: () => {
     startSignalWatcher();
     return tickSignalWatch();
-  },
-  light: () => {
-    startSignalWatcher();
-    return tickFloatingPnl();
   },
   analysis: async () => {
     startAnalysisScheduler();
@@ -108,7 +101,6 @@ export async function runCronTick(
     return { status: 200, body: { ok: true, skipped: fresh ? "recent" : "running" } };
   }
 
-  const full = now - Number(lease.last_full_ms) >= FULL_EVERY_MS;
   const fail = async (error: string): Promise<CronOutcome> => {
     await sql(
       `update cron_tick_state set lease_owner = null, lease_until_ms = 0, last_error = $2, last_error_ms = $3
@@ -120,20 +112,21 @@ export async function runCronTick(
 
   const work = (async (): Promise<CronOutcome> => {
     try {
-      const r = await (full ? deps.full() : deps.light());
+      // Every call scans all timeframes, in case in-process timers are paused.
+      const r = await deps.full();
       if (r.mark == null) return await fail("price_unavailable");
-      if (full && r.intervals.length === 0) return await fail("bars_unavailable");
+      if (r.settleDeferred) return await fail("settlement_deferred");
+      if (r.intervals.length === 0) return await fail("bars_unavailable");
       const done = Date.now();
       await sql(
         `update cron_tick_state set lease_owner = null, lease_until_ms = 0, last_ok_ms = $2,
-           last_full_ms = case when $3 then $2 else last_full_ms end,
-           last_source = $4, last_error = null
+           last_full_ms = $2, last_source = $3, last_error = null
          where id = 'default' and lease_owner = $1`,
-        [owner, done, full, source],
+        [owner, done, source],
       );
       return {
         status: 200,
-        body: { ok: true, mode: full ? "full" : "light", fired: r.fired, settled: r.fixedUpserted },
+        body: { ok: true, mode: "full", fired: r.fired, settled: r.fixedUpserted },
       };
     } catch {
       return fail("tick_failed");

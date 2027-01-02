@@ -6,7 +6,7 @@ import {
 import { zoneAwarePnl } from "@/lib/paper/pnl";
 import { openMarket, type OpenMarketOpts } from "@/lib/paper/broker";
 import { isUsableMark } from "@/lib/paper/zones";
-import { fetchUsdJpyOhlcv } from "@/lib/data/fetch-ohlcv";
+import { fetchSettleOhlcv } from "@/lib/data/fetch-ohlcv";
 import { firstBarHit, type SettleBar } from "@/lib/pnl/bar-settle";
 import { carryForwardFloatingSignals } from "@/lib/pnl/floating-carry";
 import { DESK_OHLCV_INTERVAL, DESK_OHLCV_RANGE } from "@/lib/realtime/config";
@@ -56,7 +56,12 @@ export type ManagePaperResult = {
   fixedUpserted: number;
   floating: FloatingPnlState | null;
   mark: number | null;
+  /** True when settlement waited for missing bar history after a gap. */
+  settleDeferred?: boolean;
 };
+
+/** Without bars, the live mark may settle only if the last check is this recent. */
+export const SETTLE_MAX_BLIND_GAP_MS = 3 * 60_000;
 
 function hasSourceAlert(paper: PaperState, alertId: string): boolean {
   return paper.positions.some((p) => p.sourceAlertId === alertId);
@@ -191,6 +196,18 @@ export async function manageOpenPaper(
   const now = Date.now();
   const since = prevFloating?.barsCheckedAt ?? prevFloating?.updatedAt ?? now;
   const bars = barSource ? await loadSettleBars(since, now, barSource) : null;
+  if (barSource && !bars && now - since > SETTLE_MAX_BLIND_GAP_MS) {
+    // Fixed rows are permanent, so wait for history instead of guessing.
+    return {
+      paper,
+      closed: [],
+      signalFrozen: [],
+      fixedUpserted: 0,
+      floating: prevFloating,
+      mark,
+      settleDeferred: true,
+    };
+  }
   // Without bars, keep the cursor so the next check covers this span.
   const barsCheckedAt = bars ? now : barSource ? since : prevFloating?.barsCheckedAt;
   const hitFor = (row: {
@@ -303,13 +320,13 @@ async function loadSettleBars(
   source: string,
 ): Promise<SettleBar[] | null> {
   try {
-    const fine = await fetchUsdJpyOhlcv(DESK_OHLCV_RANGE, DESK_OHLCV_INTERVAL);
-    if (fine.source !== source || fine.bars.length === 0) return null;
+    const fine = await fetchSettleOhlcv(DESK_OHLCV_RANGE, DESK_OHLCV_INTERVAL, source);
+    if (!fine || fine.source !== source || fine.bars.length === 0) return null;
     const first = fine.bars[0].time * 1000;
     const out: SettleBar[] = [];
     if (since < first && now - since > 4 * 86_400_000) {
-      const coarse = await fetchUsdJpyOhlcv("60d", "15m");
-      if (coarse.source !== source) return null;
+      const coarse = await fetchSettleOhlcv("60d", "15m", source);
+      if (!coarse || coarse.source !== source) return null;
       for (const b of coarse.bars) {
         if (b.time * 1000 + 900_000 <= first) out.push({ ...b, spanMs: 900_000 });
       }

@@ -45,17 +45,9 @@ const g = globalThis as typeof globalThis & {
   __enmyakuOhlcvInflight?: Map<string, Promise<OhlcvPayload>>;
 };
 
-/** Coarser bars change slowly; reuse them longer to spare providers. */
+/** Short enough that each once-a-minute cron call sees fresh bars. */
 function ttlFor(interval: string): number {
-  switch (interval) {
-    case "1m":
-    case "2m":
-      return OHLCV_CACHE_TTL_MS;
-    case "5m":
-      return 60_000;
-    default:
-      return 120_000;
-  }
+  return interval === "1m" || interval === "2m" ? OHLCV_CACHE_TTL_MS : 45_000;
 }
 
 /** Keeps Twelve Data near 50–150 credits a day, inside the free 800. */
@@ -177,7 +169,12 @@ async function cachedFetch(
 ): Promise<OhlcvPayload> {
   const map = cacheMap();
   const hit = map.get(key);
-  if (hit && hit.expiresAt > Date.now()) return hit.payload;
+  // Never reuse bars fetched before the current minute began.
+  const sameMinute =
+    hit && Math.floor(hit.payload.asOf / 60_000) === Math.floor(Date.now() / 60_000);
+  if (hit && hit.expiresAt > Date.now() && (sameMinute || ttl >= TWELVE_CACHE_TTL_MS)) {
+    return hit.payload;
+  }
   const inflight = (g.__enmyakuOhlcvInflight ??= new Map());
   const running = inflight.get(key);
   if (running) return running;
@@ -209,4 +206,36 @@ export async function fetchAnalysisOhlcv(
   return cachedFetch(`analysis|${cacheKey(range, interval)}`, TWELVE_CACHE_TTL_MS, () =>
     fetchUsdJpyOhlcvUncached(range, interval, true),
   );
+}
+
+/** Bars from one named provider only, for settlement. Null on failure. */
+export async function fetchSettleOhlcv(
+  range: string,
+  interval: string,
+  source: string,
+): Promise<OhlcvPayload | null> {
+  const shared = cacheMap().get(cacheKey(range, interval));
+  if (
+    shared &&
+    shared.payload.source === source &&
+    shared.expiresAt > Date.now() &&
+    Math.floor(shared.payload.asOf / 60_000) === Math.floor(Date.now() / 60_000)
+  ) {
+    return shared.payload;
+  }
+  try {
+    const payload = await cachedFetch(`settle|${source}|${cacheKey(range, interval)}`, OHLCV_CACHE_TTL_MS, async () => {
+      const got =
+        source === "yahoo"
+          ? await fetchYahooOhlcv(range, interval)
+          : source === "oanda"
+            ? await fetchOandaOhlcv(range, interval)
+            : null;
+      if (!got) throw new Error("no bars");
+      return got;
+    });
+    return payload;
+  } catch {
+    return null;
+  }
 }

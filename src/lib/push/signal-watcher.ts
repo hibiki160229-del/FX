@@ -1,7 +1,9 @@
 import {
   buildEntryAlerts,
   buildRuleBtLookup,
+  evaluateClosedBarFire,
   evaluateDeskEntryFire,
+  hasDistinctLevels,
   ENTRY_ALERT_COOLDOWN_MS,
   resolveOppositeEntryAlerts,
   sidesBlockedByOpenFloats,
@@ -71,14 +73,6 @@ function state() {
   return g.__enmyakuSignalWatcher;
 }
 
-function barsForHint(
-  series: MultiTfBars[],
-  interval: string | undefined,
-): MultiTfBars | undefined {
-  if (!interval) return series[0];
-  return series.find((s) => s.interval === interval) ?? series[0];
-}
-
 function formatYen(n: number): string {
   const rounded = Math.round(n);
   const sign = rounded > 0 ? "+" : rounded < 0 ? "−" : "";
@@ -137,6 +131,7 @@ export type SignalTickResult = {
   usedClosedBarConfirm?: boolean;
   /** Server notices after announce (floating source). */
   noticesAfter?: number;
+  settleDeferred?: boolean;
 };
 
 async function persistWatchHeartbeat(
@@ -171,9 +166,9 @@ async function announceAlerts(
   const existingNotices = await listServerNotices();
   const floating = await loadFloatingPnlState();
   const blockedSides = sidesBlockedByOpenFloats(floating?.signals ?? []);
-  const flat = alertsByInterval.flatMap(({ interval, alerts }) =>
-    alerts.map((alert) => ({ interval, alert })),
-  );
+  const flat = alertsByInterval
+    .flatMap(({ interval, alerts }) => alerts.map((alert) => ({ interval, alert })))
+    .filter(({ alert }) => hasDistinctLevels(alert));
   const ruleBtLookup = await deskRuleBtLookup();
   const resolved = resolveOppositeEntryAlerts(
     flat.map((row) => row.alert),
@@ -269,7 +264,29 @@ type Desk1mFireResult = AnnounceStats & {
  * Dense 1m entry fire — **same** `evaluateDeskEntryFire` helper as open
  * EntryAlerts (TradingDesk). Writes server notices + push (closed path).
  */
-async function tickDesk1mFire(): Promise<Desk1mFireResult> {
+/** 1m alerts from the forming bar, else from the bar that just closed. */
+async function desk1mAlerts() {
+  const payload = await fetchUsdJpyOhlcv(DESK_OHLCV_RANGE, DESK_OHLCV_INTERVAL);
+  // Never announce signals computed from generated sample prices.
+  if (payload.bars.length < 40 || payload.source === "sample") return null;
+  const quote = await resolveLiveQuote();
+  const ruleSet = await desk1mRuleSet();
+  const opts = {
+    bars: payload.bars,
+    quote,
+    interval: DESK_OHLCV_INTERVAL,
+    ruleSet,
+    ruleBtLookup: await deskRuleBtLookup(),
+  };
+  const fire = evaluateDeskEntryFire(opts);
+  if (fire.bars.length < 40) return null;
+  if (fire.alerts.length > 0) return fire;
+  const closed = evaluateClosedBarFire(opts);
+  if (closed.alerts.length === 0) return fire;
+  return { ...fire, hints: [...fire.hints, ...closed.hints], alerts: closed.alerts, usedClosedBarConfirm: true };
+}
+
+async function tickDesk1mFire(skip = false): Promise<Desk1mFireResult> {
   const empty = (): Desk1mFireResult => ({
     fired: 0,
     pushed: 0,
@@ -283,23 +300,9 @@ async function tickDesk1mFire(): Promise<Desk1mFireResult> {
     noticesAfter: 0,
   });
 
-  const payload = await fetchUsdJpyOhlcv(
-    DESK_OHLCV_RANGE,
-    DESK_OHLCV_INTERVAL,
-  );
-  // Never announce signals computed from generated sample prices.
-  if (payload.bars.length < 40 || payload.source === "sample") return empty();
-
-  const quote = await resolveLiveQuote();
-  const ruleSet = await desk1mRuleSet();
-  const fire = evaluateDeskEntryFire({
-    bars: payload.bars,
-    quote,
-    interval: DESK_OHLCV_INTERVAL,
-    ruleSet,
-    ruleBtLookup: await deskRuleBtLookup(),
-  });
-  if (fire.bars.length < 40) return empty();
+  if (skip) return empty();
+  const fire = await desk1mAlerts();
+  if (!fire) return empty();
 
   const announced = await announceAlerts([
     { interval: DESK_OHLCV_INTERVAL, alerts: fire.alerts },
@@ -324,6 +327,8 @@ async function tickDesk1mFire(): Promise<Desk1mFireResult> {
 const q = globalThis as typeof globalThis & {
   __enmyakuTickQueue?: Promise<unknown>;
   __enmyakuTickPending?: Set<string>;
+  __enmyakuSettling?: Promise<void>;
+  __enmyakuSettledAt?: number;
 };
 
 /** Runs ticks one at a time in this process so timers and cron never overlap. */
@@ -349,8 +354,16 @@ export function tickSignalWatch(): Promise<SignalTickResult> {
 }
 
 async function runFloatingPnl(): Promise<SignalTickResult> {
-  const fire = await tickDesk1mFire();
-  const managed = await tickPaperManagement();
+  let managed = await tickPaperManagement();
+  const fire = await tickDesk1mFire(managed.settleDeferred === true);
+  if (fire.fired > 0) {
+    const again = await tickPaperManagement();
+    managed = {
+      ...again,
+      signalFrozen: [...managed.signalFrozen, ...again.signalFrozen],
+      fixedUpserted: managed.fixedUpserted + again.fixedUpserted,
+    };
+  }
   const freezePushed = await pushSignalFreezes(managed.signalFrozen);
   const result: SignalTickResult = {
     fired: fire.fired,
@@ -361,6 +374,7 @@ async function runFloatingPnl(): Promise<SignalTickResult> {
     floatingSignals: managed.floating?.signals.length ?? 0,
     floatingPositions: 0,
     mark: managed.mark,
+    settleDeferred: managed.settleDeferred === true,
     intervals: [DESK_OHLCV_INTERVAL],
     mtmOnly: true,
     hintsSeen: fire.hintsSeen,
@@ -376,11 +390,27 @@ async function runFloatingPnl(): Promise<SignalTickResult> {
   return result;
 }
 
+/** Leaves room for settlement inside the cron caller's 30 second limit. */
+const SCAN_BUDGET_MS = 12_000;
+
+function within<T>(job: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+  return Promise.race([job.catch(() => fallback), late]).finally(() => clearTimeout(timer));
+}
+
 async function runSignalWatch(): Promise<SignalTickResult> {
-  const all = await fetchSignalWatchBars();
+  const [all, quote, ruleBtLookup, desk] = await Promise.all([
+    within(fetchSignalWatchBars(), SCAN_BUDGET_MS, [] as MultiTfBars[]),
+    resolveLiveQuote(),
+    deskRuleBtLookup(),
+    within(desk1mAlerts(), SCAN_BUDGET_MS, null),
+  ]);
   const series = all.filter((s) => s.source !== "sample");
   const hints = evaluateMultiTfSignals(series);
-  const hintsSeen = hints.length;
+  const hintsSeen = hints.length + (desk?.hints.length ?? 0);
   const byInterval = new Map<string, typeof hints>();
   for (const h of hints) {
     const key = h.interval ?? "unknown";
@@ -389,38 +419,54 @@ async function runSignalWatch(): Promise<SignalTickResult> {
     byInterval.set(key, list);
   }
 
-  const quote = await resolveLiveQuote();
-  const ruleBtLookup = await deskRuleBtLookup();
   const alertsByInterval: Array<{ interval: string; alerts: EntryAlert[] }> =
     [];
-  if (series.length > 0 && hints.length > 0) {
-    for (const [interval, tfHints] of byInterval) {
-      const pack = barsForHint(series, interval);
-      if (!pack || pack.bars.length < 30) continue;
-      const barSec = intervalBarSeconds(interval);
-      const bars = barsForLiveEval(pack.bars, quote, barSec, interval);
-      if (bars.length < 30) continue;
-      const mark =
-        quote && Number.isFinite(quote.mid) && quote.mid > 0
-          ? quote.mid
-          : (bars[bars.length - 1]?.close ?? 0);
-      alertsByInterval.push({
+  if (desk && desk.alerts.length > 0) {
+    alertsByInterval.push({ interval: DESK_OHLCV_INTERVAL, alerts: desk.alerts });
+  }
+  for (const pack of series) {
+    const interval = pack.interval;
+    const tfHints = byInterval.get(interval) ?? [];
+    if (pack.bars.length < 30) continue;
+    const barSec = intervalBarSeconds(interval);
+    const bars = barsForLiveEval(pack.bars, quote, barSec, interval);
+    if (bars.length < 30) continue;
+    const mark =
+      quote && Number.isFinite(quote.mid) && quote.mid > 0
+        ? quote.mid
+        : (bars[bars.length - 1]?.close ?? 0);
+    let alerts = buildEntryAlerts(tfHints, bars, mark, {
+      allowClosedBarConfirm: true,
+      ruleBtLookup,
+    });
+    if (alerts.length === 0) {
+      alerts = evaluateClosedBarFire({
+        bars: pack.bars,
+        quote,
         interval,
-        alerts: buildEntryAlerts(tfHints, bars, mark, {
-          allowClosedBarConfirm: true,
-          ruleBtLookup,
-        }),
-      });
+        ruleSet: getRuleSetForInterval(interval),
+        ruleBtLookup,
+      }).alerts;
     }
+    if (alerts.length > 0) alertsByInterval.push({ interval, alerts });
   }
 
-  const announced = await announceAlerts(alertsByInterval);
+  // Settle first, so positions closed during a gap no longer block entries.
+  let managed = await tickPaperManagement();
+  const announced = managed.settleDeferred
+    ? { fired: 0, pushed: 0, hintsSeen: 0, alertsBuilt: 0 }
+    : await announceAlerts(alertsByInterval);
   const alertIds = alertsByInterval.flatMap(({ alerts }) =>
     alerts.map((a) => a.id),
   );
-
-  // Notice-side floating/fixed PnL (+ TP/SL freeze push) even on quiet ticks.
-  const managed = await tickPaperManagement();
+  if (announced.fired > 0) {
+    const again = await tickPaperManagement();
+    managed = {
+      ...again,
+      signalFrozen: [...managed.signalFrozen, ...again.signalFrozen],
+      fixedUpserted: managed.fixedUpserted + again.fixedUpserted,
+    };
+  }
   const freezePushed = await pushSignalFreezes(managed.signalFrozen);
   const noticesAfter = (await listServerNotices()).length;
 
@@ -433,6 +479,7 @@ async function runSignalWatch(): Promise<SignalTickResult> {
     floatingSignals: managed.floating?.signals.length ?? 0,
     floatingPositions: 0,
     mark: managed.mark,
+    settleDeferred: managed.settleDeferred === true,
     intervals: series.map((s) => s.interval),
     hintsSeen,
     alertsBuilt: announced.alertsBuilt,
@@ -443,6 +490,23 @@ async function runSignalWatch(): Promise<SignalTickResult> {
 
   await persistWatchHeartbeat(result);
   return result;
+}
+
+/** Server-side settlement only, at most once per `maxAgeMs`. */
+export function settleIfStale(maxAgeMs: number): Promise<void> {
+  const now = Date.now();
+  if (q.__enmyakuSettling) return q.__enmyakuSettling;
+  if (now - (q.__enmyakuSettledAt ?? 0) < maxAgeMs) return Promise.resolve();
+  q.__enmyakuSettledAt = now;
+  q.__enmyakuSettling = serial(async () => {
+    const managed = await tickPaperManagement();
+    await pushSignalFreezes(managed.signalFrozen);
+  })
+    .catch(() => {})
+    .finally(() => {
+      q.__enmyakuSettling = undefined;
+    });
+  return q.__enmyakuSettling;
 }
 
 export function startSignalWatcher() {
